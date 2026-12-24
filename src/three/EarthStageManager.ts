@@ -35,6 +35,19 @@ import {
   updateTerrainSlice,
   type BuiltTerrainModel,
 } from './terrainMesh'
+import {
+  createContinentsOceansOverlayTexture,
+  createCountriesOverlayTexture,
+  type WorldCountriesGeoJson,
+} from './worldOverlayTexture'
+import {
+  CONTINENT_BOUNDARIES,
+  FOUR_OCEANS,
+  MAJOR_COUNTRIES,
+  OCEAN_BOUNDARIES,
+  SEVEN_CONTINENTS,
+  buildSphericalDashedSegments,
+} from '@/geo/worldFeatures'
 import type { TerrainModelId } from '@/geo/terrain'
 
 export type EarthMode =
@@ -53,10 +66,12 @@ export type CameraPreset = 'default' | 'asia' | 'north-pole' | 'south-pole' | 'd
 
 export interface EarthSceneState {
   mode: EarthMode
-  // 视图 ①：地球仪与经纬线
+  // 视图 ①：地球仪与经纬线（及 ②③ 共享的洲洋/国家参考图层）
   showAxis: boolean
   showGraticule: boolean
   showLatBands: boolean
+  showContinentsOceans: boolean
+  showMajorCountries: boolean
   // 视图 ②：半球划分
   hemisphereMode: HemisphereMode
   comparePrimeMeridian: boolean
@@ -130,6 +145,12 @@ export class EarthStageManager {
   private readonly dayNightWorldGroup = new THREE.Group()
   private readonly dayNightEarthGroup = new THREE.Group()
   private readonly fiveZonesGroup = new THREE.Group()
+  private readonly continentsOceansGroup = new THREE.Group()
+  private continentsFillMesh: THREE.Mesh | null = null
+  private readonly majorCountriesGroup = new THREE.Group()
+  private countriesOverlayMesh: THREE.Mesh | null = null
+  private majorCountriesBuilt = false
+  private countriesOverlayLoading = false
   private readonly revolutionWorldGroup = new THREE.Group()
   private readonly revolutionLinesGroup = new THREE.Group()
   private readonly orbitNightAndRayGroup = new THREE.Group()
@@ -288,6 +309,8 @@ export class EarthStageManager {
       this.locatorGroup,
       this.dayNightEarthGroup,
       this.fiveZonesGroup,
+      this.continentsOceansGroup,
+      this.majorCountriesGroup,
       this.revolutionLinesGroup,
     )
     this.earthTiltGroup.add(this.earthPivot)
@@ -300,9 +323,10 @@ export class EarthStageManager {
       this.terrainRootGroup,
     )
 
-    // 一次性预建全部 6 个视图的图层
+    // 一次性预建全部 6 个视图的图层（主要国家图层按需懒构建以节省首屏开销）
     this.buildStaticAxisAndGraticule()
     this.buildLatBands()
+    this.buildContinentsAndOceansOnce()
     this.buildHemispheresOnce()
     this.buildLocatorOnce()
     this.buildDayNightOverlays()
@@ -508,6 +532,24 @@ export class EarthStageManager {
       isDayNight
 
     this.latBandsGroup.visible = next.mode === 'globe-lines' && next.showLatBands
+
+    const allowWorldOverlay =
+      next.mode === 'globe-lines' ||
+      next.mode === 'hemispheres' ||
+      next.mode === 'grid-locator'
+    const showCountries = allowWorldOverlay && next.showMajorCountries
+    this.continentsOceansGroup.visible = allowWorldOverlay && next.showContinentsOceans
+    // 半球视图自带半球色罩、或同时开启主要国家色块时隐藏七大洲色块避免混色，仅保留大洲名与分界线
+    if (this.continentsFillMesh) {
+      this.continentsFillMesh.visible = next.mode !== 'hemispheres' && !showCountries
+    }
+    if (showCountries) {
+      this.ensureMajorCountriesBuilt()
+    }
+    this.majorCountriesGroup.visible = showCountries
+    if (this.countriesOverlayMesh) {
+      this.countriesOverlayMesh.visible = next.mode !== 'hemispheres'
+    }
 
     const showHemi = next.mode === 'hemispheres'
     this.nsHemisphereGroup.visible = showHemi && next.hemisphereMode === 'north-south'
@@ -867,6 +909,144 @@ export class EarthStageManager {
     for (const lat of [-60, -30, 30, 60]) {
       this.latBandsGroup.add(createLatitudeCircle(lat, bandR + 0.003, 0xf8fafc, 0.85))
     }
+  }
+
+  /** 预建七大洲彩色填充轮廓球体、四大洋轻水色、经典自然分界虚线与文字标签 */
+  private buildContinentsAndOceansOnce(): void {
+    const overlayTex = createContinentsOceansOverlayTexture()
+    const overlayGeo = new THREE.SphereGeometry(EARTH_RADIUS + 0.0055, 48, 32)
+    const overlayMat = new THREE.MeshBasicMaterial({
+      map: overlayTex,
+      transparent: true,
+      depthWrite: false,
+    })
+    this.continentsFillMesh = new THREE.Mesh(overlayGeo, overlayMat)
+    this.continentsOceansGroup.add(this.continentsFillMesh)
+
+    const continentVerts = buildSphericalDashedSegments(
+      CONTINENT_BOUNDARIES,
+      EARTH_RADIUS + 0.011,
+      2.0,
+    )
+    const continentGeo = new THREE.BufferGeometry()
+    continentGeo.setAttribute('position', new THREE.Float32BufferAttribute(continentVerts, 3))
+    const continentLine = new THREE.LineSegments(
+      continentGeo,
+      new THREE.LineBasicMaterial({
+        color: 0xfef08a,
+        transparent: true,
+        opacity: 0.94,
+      }),
+    )
+    this.continentsOceansGroup.add(continentLine)
+
+    const oceanVerts = buildSphericalDashedSegments(OCEAN_BOUNDARIES, EARTH_RADIUS + 0.01, 2.6)
+    const oceanGeo = new THREE.BufferGeometry()
+    oceanGeo.setAttribute('position', new THREE.Float32BufferAttribute(oceanVerts, 3))
+    const oceanLine = new THREE.LineSegments(
+      oceanGeo,
+      new THREE.LineBasicMaterial({
+        color: 0xe0f2fe,
+        transparent: true,
+        opacity: 0.78,
+      }),
+    )
+    this.continentsOceansGroup.add(oceanLine)
+
+    for (const item of SEVEN_CONTINENTS) {
+      const pos = latLonToVec3(item.lat, item.lon, EARTH_RADIUS + 0.032)
+      const sprite = this.registerLabelSprite(
+        createTextSprite(item.name, {
+          bgColor: 'rgba(10, 17, 30, 0.80)',
+          textColor: '#ffffff',
+          borderColor: item.accentHex,
+          fontSize: 23,
+          scale: 0.118,
+          occludeBackface: true,
+        }),
+      )
+      sprite.position.set(pos.x, pos.y, pos.z)
+      this.continentsOceansGroup.add(sprite)
+    }
+
+    for (const item of FOUR_OCEANS) {
+      const pos = latLonToVec3(item.lat, item.lon, EARTH_RADIUS + 0.03)
+      const sprite = this.registerLabelSprite(
+        createTextSprite(item.name, {
+          bgColor: 'rgba(7, 25, 48, 0.78)',
+          textColor: '#f0f9ff',
+          borderColor: item.accentHex,
+          fontSize: 22,
+          scale: 0.114,
+          occludeBackface: true,
+        }),
+      )
+      sprite.position.set(pos.x, pos.y, pos.z)
+      this.continentsOceansGroup.add(sprite)
+    }
+  }
+
+  /** 按需懒构建主要国家名称标签，并异步拉取合规世界国界 GeoJSON 渲染国界轮廓与重点国家填充 */
+  private ensureMajorCountriesBuilt(): void {
+    if (!this.majorCountriesBuilt) {
+      this.majorCountriesBuilt = true
+
+      const dotGeo = new THREE.SphereGeometry(0.0085, 8, 8)
+      const dotMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc })
+
+      for (const country of MAJOR_COUNTRIES) {
+        const dotPos = latLonToVec3(country.lat, country.lon, EARTH_RADIUS + 0.01)
+        const dot = new THREE.Mesh(dotGeo, dotMat)
+        dot.position.set(dotPos.x, dotPos.y, dotPos.z)
+        this.markerObjects.push(dot)
+        this.majorCountriesGroup.add(dot)
+
+        const labelPos = latLonToVec3(country.lat, country.lon, EARTH_RADIUS + 0.026)
+        const sprite = this.registerLabelSprite(
+          createTextSprite(country.name, {
+            bgColor: 'rgba(12, 20, 35, 0.80)',
+            textColor: '#f8fafc',
+            borderColor: country.accentHex,
+            fontSize: 19,
+            scale: 0.08,
+            occludeBackface: true,
+            center: [0.5, -0.35],
+          }),
+        )
+        sprite.position.set(labelPos.x, labelPos.y, labelPos.z)
+        this.majorCountriesGroup.add(sprite)
+      }
+    }
+
+    if (this.countriesOverlayMesh || this.countriesOverlayLoading) return
+    this.countriesOverlayLoading = true
+
+    void fetch('/data/world-zh.json')
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+        return res.json() as Promise<WorldCountriesGeoJson>
+      })
+      .then((geoJson) => {
+        if (this.isDisposed) return
+        const tex = createCountriesOverlayTexture(geoJson)
+        const geo = new THREE.SphereGeometry(EARTH_RADIUS + 0.0072, 48, 32)
+        const mat = new THREE.MeshBasicMaterial({
+          map: tex,
+          transparent: true,
+          depthWrite: false,
+        })
+        const mesh = new THREE.Mesh(geo, mat)
+        mesh.visible = this.currentState.mode !== 'hemispheres'
+        this.countriesOverlayMesh = mesh
+        this.majorCountriesGroup.add(mesh)
+        this.requestRender()
+      })
+      .catch(() => {
+        // 离线或拉取失败时保留已构建的国家名称与圆点标注，允许后续重试
+      })
+      .finally(() => {
+        this.countriesOverlayLoading = false
+      })
   }
 
   private buildHemispheresOnce(): void {

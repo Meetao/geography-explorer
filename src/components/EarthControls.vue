@@ -18,6 +18,8 @@ const emit = defineEmits<{
   toggleAxis: []
   toggleGraticule: []
   toggleLatBands: []
+  toggleContinentsOceans: []
+  toggleMajorCountries: []
   setHemisphereMode: [mode: HemisphereMode]
   toggleComparePrime: []
   selectPlace: [place: PlacePreset]
@@ -100,6 +102,26 @@ function isNearTerm(term: SolarTermPreset): boolean {
           <span>纬度带</span>
         </button>
       </div>
+      <div class="toggle-grid is-two">
+        <button
+          type="button"
+          class="toggle-chip"
+          :class="{ 'is-on': state.showContinentsOceans }"
+          @click="emit('toggleContinentsOceans')"
+        >
+          <i class="status-dot" />
+          <span>七大洲四大洋</span>
+        </button>
+        <button
+          type="button"
+          class="toggle-chip"
+          :class="{ 'is-on': state.showMajorCountries }"
+          @click="emit('toggleMajorCountries')"
+        >
+          <i class="status-dot" />
+          <span>主要国家</span>
+        </button>
+      </div>
     </template>
 
     <!-- 视图 ②：半球划分 -->
@@ -133,6 +155,27 @@ function isNearTerm(term: SolarTermPreset): boolean {
         <i class="status-dot" />
         <span>对照 0° / 180° 经线圈</span>
       </button>
+
+      <div class="toggle-grid is-two">
+        <button
+          type="button"
+          class="toggle-chip"
+          :class="{ 'is-on': state.showContinentsOceans }"
+          @click="emit('toggleContinentsOceans')"
+        >
+          <i class="status-dot" />
+          <span>七大洲四大洋</span>
+        </button>
+        <button
+          type="button"
+          class="toggle-chip"
+          :class="{ 'is-on': state.showMajorCountries }"
+          @click="emit('toggleMajorCountries')"
+        >
+          <i class="status-dot" />
+          <span>主要国家</span>
+        </button>
+      </div>
     </template>
 
     <!-- 视图 ③：经纬网定位 -->
@@ -156,6 +199,26 @@ function isNearTerm(term: SolarTermPreset): boolean {
             <circle cx="7" cy="5.6" r="1.2" fill="currentColor" />
           </svg>
           <span>{{ place.name }}</span>
+        </button>
+      </div>
+      <div class="toggle-grid is-two">
+        <button
+          type="button"
+          class="toggle-chip"
+          :class="{ 'is-on': state.showContinentsOceans }"
+          @click="emit('toggleContinentsOceans')"
+        >
+          <i class="status-dot" />
+          <span>七大洲四大洋</span>
+        </button>
+        <button
+          type="button"
+          class="toggle-chip"
+          :class="{ 'is-on': state.showMajorCountries }"
+          @click="emit('toggleMajorCountries')"
+        >
+          <i class="status-dot" />
+          <span>主要国家</span>
         </button>
       </div>
     </template>

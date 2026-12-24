@@ -85,6 +85,8 @@ const earthState = reactive<EarthSceneState>({
   showAxis: true,
   showGraticule: true,
   showLatBands: false,
+  showContinentsOceans: true,
+  showMajorCountries: false,
   hemisphereMode: 'north-south',
   comparePrimeMeridian: false,
   selectedCoord: {
@@ -628,6 +630,8 @@ function handlePickContourPoint(pt: TerrainPoint): void {
             @toggle-axis="earthState.showAxis = !earthState.showAxis"
             @toggle-graticule="earthState.showGraticule = !earthState.showGraticule"
             @toggle-lat-bands="earthState.showLatBands = !earthState.showLatBands"
+            @toggle-continents-oceans="earthState.showContinentsOceans = !earthState.showContinentsOceans"
+            @toggle-major-countries="earthState.showMajorCountries = !earthState.showMajorCountries"
             @set-hemisphere-mode="handleSetHemisphereMode"
             @toggle-compare-prime="earthState.comparePrimeMeridian = !earthState.comparePrimeMeridian"
             @select-place="handleSelectPlace"

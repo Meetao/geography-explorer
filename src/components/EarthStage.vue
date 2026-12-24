@@ -106,6 +106,8 @@ watch(
     state.showAxis,
     state.showGraticule,
     state.showLatBands,
+    state.showContinentsOceans,
+    state.showMajorCountries,
     state.hemisphereMode,
     state.comparePrimeMeridian,
     state.selectedCoord.lat,
