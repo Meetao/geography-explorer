@@ -10,6 +10,7 @@ import TerrainContourSvg from '@/components/TerrainContourSvg.vue'
 import TerrainControls, { type TerrainDisplayMode } from '@/components/TerrainControls.vue'
 import TerrainProfileStage from '@/components/TerrainProfileStage.vue'
 import TopNavigation from '@/components/TopNavigation.vue'
+import { useViewportDisplay } from '@/composables/useViewportDisplay'
 import {
   THEMES,
   getViewMeta,
@@ -65,6 +66,17 @@ const activeThemeId = shallowRef<ThemeId>('globe-grid')
 const activeViewId = shallowRef<DemoViewId>('globe-lines')
 /** 探索控制面板折叠态（宽屏收成右下角小胶囊，手机竖屏收起控件仅留单行要点条） */
 const controlsCollapsed = shallowRef(false)
+
+const {
+  isNativeFullscreen,
+  isImmersive,
+  isLandscapeLocked,
+  showLandscapeBtn,
+  hintMessage,
+  toggleFullscreen,
+  toggleLandscape,
+  exitImmersive,
+} = useViewportDisplay()
 
 const earthStageRef = useTemplateRef<InstanceType<typeof EarthStage>>('earthStage')
 
@@ -473,17 +485,48 @@ function handlePickContourPoint(pt: TerrainPoint): void {
 </script>
 
 <template>
-  <div class="app-shell">
+  <div class="app-shell" :class="{ 'is-immersive': isImmersive }">
     <TopNavigation
+      v-show="!isImmersive"
       :themes="THEMES"
       :active-theme-id="activeThemeId"
       :views="activeViews"
       :active-view-id="activeViewId"
+      :is-fullscreen="isNativeFullscreen || isImmersive"
+      :is-landscape-locked="isLandscapeLocked"
+      :show-landscape-btn="showLandscapeBtn"
       @select-theme="handleSelectTheme"
       @select-view="handleSelectView"
+      @toggle-fullscreen="toggleFullscreen"
+      @toggle-landscape="toggleLandscape"
     />
 
-    <div class="workspace" :class="{ 'is-dock-collapsed': controlsCollapsed }">
+    <!-- 沉浸全画幅模式下的顶部正中退出胶囊（避开左上 HUD 与右上视角复位按钮） -->
+    <button
+      v-if="isImmersive"
+      type="button"
+      class="immersive-exit-btn"
+      aria-label="退出全屏"
+      @click="exitImmersive"
+    >
+      <svg viewBox="0 0 18 18" fill="none" aria-hidden="true">
+        <path
+          d="M6.8 3V6.8H3M11.2 3V6.8H15M6.8 15V11.2H3M11.2 15V11.2H15"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+      </svg>
+      <span>退出全屏</span>
+    </button>
+
+    <!-- 浏览器不支持代码锁横屏时的柔和轻提示 -->
+    <div v-if="hintMessage" class="viewport-hint" role="status">
+      {{ hintMessage }}
+    </div>
+
+    <div class="workspace" :class="{ 'is-dock-collapsed': controlsCollapsed || isImmersive }">
       <main class="stage-pane" :class="{ 'is-2d-stage': !isWebGLActive }">
         <!-- 单 WebGLRenderer 复用于全部 6 个地球视图 + 2 个 3D 立体地形视图 -->
         <EarthStage
@@ -552,7 +595,7 @@ function handlePickContourPoint(pt: TerrainPoint): void {
       </main>
 
       <!-- 探索控制层：手机竖屏为圆角底部可折叠托盘，桌面/宽屏为右下角悬浮精致卡片 -->
-      <aside class="dock-pane" :class="{ 'is-collapsed': controlsCollapsed }">
+      <aside v-show="!isImmersive" class="dock-pane" :class="{ 'is-collapsed': controlsCollapsed }">
         <button
           type="button"
           class="dock-handle-bar"
@@ -661,6 +704,7 @@ function handlePickContourPoint(pt: TerrainPoint): void {
 
 <style scoped>
 .app-shell {
+  position: relative;
   width: 100%;
   height: 100vh;
   height: 100dvh;
@@ -668,6 +712,52 @@ function handlePickContourPoint(pt: TerrainPoint): void {
   flex-direction: column;
   overflow: hidden;
   background: var(--bg-page);
+}
+
+.immersive-exit-btn {
+  position: fixed;
+  top: max(10px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 30;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-hud);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+  box-shadow: var(--shadow-soft);
+  white-space: nowrap;
+}
+
+.immersive-exit-btn svg {
+  width: 14px;
+  height: 14px;
+  color: var(--accent);
+}
+
+.viewport-hint {
+  position: fixed;
+  top: calc(max(10px, env(safe-area-inset-top)) + 44px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 35;
+  max-width: calc(100vw - 24px);
+  padding: 7px 14px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(245, 158, 11, 0.5);
+  background: var(--bg-hud);
+  color: var(--accent-warm-text);
+  font-size: 12px;
+  font-weight: 500;
+  box-shadow: var(--shadow-float);
+  white-space: nowrap;
+  pointer-events: none;
 }
 
 .workspace {
