@@ -579,6 +579,8 @@ function isNearTerm(term: SolarTermPreset): boolean {
   color: var(--text-primary);
   font-size: 12.5px;
   white-space: nowrap;
+  min-width: 5.5ch;
+  text-align: right;
 }
 
 /* 二分二至轨道刻度 */

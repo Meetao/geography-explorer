@@ -294,6 +294,8 @@ function handleSliceInput(e: Event): void {
 .is-warm-num {
   color: var(--accent-warm-text);
   font-size: 12.5px;
+  min-width: 5.5ch;
+  text-align: right;
 }
 
 .pill-row {

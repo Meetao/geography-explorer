@@ -115,6 +115,8 @@ watch(
   line-height: 1.35;
   color: var(--accent-warm-text);
   font-weight: 500;
+  font-family: var(--font-num);
+  font-variant-numeric: tabular-nums;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

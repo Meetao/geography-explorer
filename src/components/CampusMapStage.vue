@@ -498,6 +498,7 @@ function landmarkStroke(category: LegendCategoryId): string {
   align-items: center;
   gap: 2px;
   pointer-events: none;
+  font-family: var(--font-num);
   font-variant-numeric: tabular-nums;
 }
 
@@ -594,6 +595,7 @@ function landmarkStroke(category: LegendCategoryId): string {
   flex-direction: column;
   gap: 3px;
   pointer-events: none;
+  font-family: var(--font-num);
   font-variant-numeric: tabular-nums;
 }
 
@@ -636,6 +638,7 @@ function landmarkStroke(category: LegendCategoryId): string {
   flex-direction: column;
   gap: 2px;
   pointer-events: none;
+  font-family: var(--font-num);
   font-variant-numeric: tabular-nums;
   transition: right 0.2s ease;
 }

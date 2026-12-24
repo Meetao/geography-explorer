@@ -328,6 +328,7 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  font-family: var(--font-num);
   font-variant-numeric: tabular-nums;
 }
 
@@ -387,6 +388,7 @@ onUnmounted(() => {
   line-height: 1.35;
   color: var(--text-primary);
   white-space: nowrap;
+  font-family: var(--font-num);
   font-variant-numeric: tabular-nums;
 }
 

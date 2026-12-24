@@ -420,6 +420,7 @@ function handleSvgClick(e: MouseEvent): void {
   color: var(--text-primary);
   line-height: 1.2;
   white-space: nowrap;
+  font-family: var(--font-num);
   font-variant-numeric: tabular-nums;
 }
 
@@ -447,6 +448,7 @@ function handleSvgClick(e: MouseEvent): void {
   color: var(--text-primary);
   text-align: center;
   box-shadow: var(--shadow-soft);
+  font-family: var(--font-num);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   overflow: hidden;
@@ -454,6 +456,9 @@ function handleSvgClick(e: MouseEvent): void {
 }
 
 .rel-height-bar strong {
+  display: inline-block;
+  min-width: 5ch;
+  text-align: right;
   color: #fde047;
 }
 

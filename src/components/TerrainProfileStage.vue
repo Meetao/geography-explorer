@@ -425,6 +425,7 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  font-family: var(--font-num);
   font-variant-numeric: tabular-nums;
   min-height: 0;
 }
@@ -478,6 +479,7 @@ onMounted(() => {
 .axis-txt {
   font-size: 8.5px;
   fill: #94a3b8;
+  font-family: var(--font-num);
 }
 
 .end-label-a {
@@ -496,6 +498,7 @@ onMounted(() => {
   font-size: 9.5px;
   font-weight: 700;
   fill: #fde047;
+  font-family: var(--font-num);
 }
 
 /* 横屏 / 宽画布：自动转为左右等高双联画，拖左图 A/B 同步看右图剖面曲线 */

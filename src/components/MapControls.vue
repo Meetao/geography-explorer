@@ -187,6 +187,8 @@ function handleRotationInput(e: Event): void {
   color: var(--text-primary);
   font-size: 12.5px;
   white-space: nowrap;
+  min-width: 4ch;
+  text-align: right;
 }
 
 .angle-seg {

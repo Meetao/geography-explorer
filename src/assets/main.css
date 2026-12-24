@@ -42,6 +42,15 @@
   --shadow-soft:
     0 6px 20px rgba(2, 6, 18, 0.4),
     inset 0 1px 0 var(--border-highlight);
+
+  /* 字体族：--font-num 用纯西文等宽字体渲染 0-9/符号，汉字无缝回落到系统黑体（不放前置 monospace 避免汉字掉入宋体） */
+  --font-sans:
+    -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei',
+    'Segoe UI', sans-serif;
+  --font-num:
+    'SFMono-Regular', 'Roboto Mono', 'Droid Sans Mono', Menlo, Consolas, 'Liberation Mono',
+    -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei',
+    sans-serif;
 }
 
 *,
@@ -60,9 +69,7 @@ body,
   overflow: hidden;
   background-color: var(--bg-page);
   color: var(--text-primary);
-  font-family:
-    -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei',
-    'Segoe UI', sans-serif;
+  font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
   /* 阻止微信与 iOS Safari 页面级下拉回弹 */
   overscroll-behavior: none;
@@ -86,9 +93,11 @@ input:focus-visible {
   outline-offset: 2px;
 }
 
-/* 等宽数字，避免拖动滑块或播放动画时读数左右抖动 */
+/* 物理等宽数字（西文等宽 + OpenType tnum），解决安卓等系统字体忽略 tabular-nums 导致的宽度跳变 */
 .tabular-num {
+  font-family: var(--font-num);
   font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
 }
 
 /* 统一自定义深空风格滑块，保留大触控热区 */
