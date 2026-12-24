@@ -1,0 +1,169 @@
+:root {
+  /* 深空图册色板（Observatory Atlas Dark） */
+  --bg-page: #070d19;
+  --bg-stage: radial-gradient(circle at 50% 42%, #111f38 0%, #091224 52%, #060b16 100%);
+  --bg-panel: rgba(12, 20, 35, 0.92);
+  --bg-panel-solid: #0d1627;
+  --bg-surface: rgba(24, 38, 62, 0.72);
+  --bg-surface-hover: rgba(34, 52, 84, 0.88);
+  --bg-segmented: rgba(6, 11, 22, 0.78);
+  --bg-hud: rgba(10, 17, 30, 0.84);
+
+  /* 克制层次边框与高光 */
+  --border-subtle: rgba(148, 163, 184, 0.14);
+  --border-strong: rgba(148, 163, 184, 0.25);
+  --border-highlight: rgba(255, 255, 255, 0.08);
+
+  /* 文字色阶 */
+  --text-primary: #f1f5f9;
+  --text-secondary: #94a3b8;
+  --text-muted: #64748b;
+
+  /* 语义强调色 */
+  --accent: #38bdf8;
+  --accent-soft: rgba(56, 189, 248, 0.15);
+  --accent-border: rgba(56, 189, 248, 0.45);
+  --accent-warm: #f59e0b;
+  --accent-warm-soft: rgba(245, 158, 11, 0.14);
+  --accent-warm-text: #fcd34d;
+  --accent-rose: #fb7185;
+  --accent-rose-soft: rgba(244, 63, 94, 0.16);
+
+  /* 圆角与阴影（不依赖 backdrop-filter 以保障低端机 WebGL 帧率） */
+  --radius-xs: 6px;
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 18px;
+  --radius-pill: 999px;
+  --shadow-float:
+    0 14px 36px rgba(2, 6, 18, 0.56),
+    0 2px 8px rgba(2, 6, 18, 0.34),
+    inset 0 1px 0 var(--border-highlight);
+  --shadow-soft:
+    0 6px 20px rgba(2, 6, 18, 0.4),
+    inset 0 1px 0 var(--border-highlight);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: var(--bg-page);
+  color: var(--text-primary);
+  font-family:
+    -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei',
+    'Segoe UI', sans-serif;
+  -webkit-font-smoothing: antialiased;
+  /* 阻止微信与 iOS Safari 页面级下拉回弹 */
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+  user-select: none;
+}
+
+button:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* 等宽数字，避免拖动滑块或播放动画时读数左右抖动 */
+.tabular-num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 统一自定义深空风格滑块，保留大触控热区 */
+input[type='range'].geo-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 30px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+  touch-action: pan-x;
+}
+
+input[type='range'].geo-slider::-webkit-slider-runnable-track {
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.24);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45);
+}
+
+input[type='range'].geo-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  margin-top: -6.5px;
+  border-radius: 50%;
+  background: #f8fafc;
+  border: 2.5px solid var(--accent);
+  box-shadow: 0 2px 8px rgba(56, 189, 248, 0.45);
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+input[type='range'].geo-slider:active::-webkit-slider-thumb {
+  transform: scale(1.14);
+  box-shadow: 0 0 0 5px rgba(56, 189, 248, 0.22);
+}
+
+input[type='range'].geo-slider::-moz-range-track {
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.24);
+}
+
+input[type='range'].geo-slider::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #f8fafc;
+  border: 2.5px solid var(--accent);
+  box-shadow: 0 2px 8px rgba(56, 189, 248, 0.45);
+}
+
+input[type='range'].geo-slider.is-warm::-webkit-slider-thumb {
+  border-color: var(--accent-warm);
+  box-shadow: 0 2px 8px rgba(245, 158, 11, 0.45);
+}
+
+input[type='range'].geo-slider.is-warm::-moz-range-thumb {
+  border-color: var(--accent-warm);
+  box-shadow: 0 2px 8px rgba(245, 158, 11, 0.45);
+}
+
+/* 精致自定义细滚动条 */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.24);
+  border-radius: 999px;
+}
