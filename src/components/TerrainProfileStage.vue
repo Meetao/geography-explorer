@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, shallowRef, useTemplateRef } from 'vue'
 import {
+  clampProfileEndpoint,
   extractContourLevels,
   findProfileContourCrossings,
+  formatProfileScaleRelation,
   getTerrainElevation,
   sampleTerrainProfile,
   type TerrainPoint,
@@ -37,6 +39,14 @@ const draggingHandle = shallowRef<'A' | 'B' | null>(null)
 const inspectT = shallowRef<number | null>(null)
 
 const contours = computed(() => extractContourLevels('mountain-parts', PROFILE_LEVELS, 56))
+/** 静态等高线 SVG path 字符串提前缓存，避免拖动 A/B 端点重渲染时反复拼接 */
+const contourPaths = computed(() =>
+  contours.value.map((lvl) => ({
+    elevation: lvl.elevation,
+    isBathymetry: lvl.isBathymetry,
+    pathD: contourPathD(lvl.segments),
+  })),
+)
 const samples = computed(() => sampleTerrainProfile('mountain-parts', pointA, pointB, 110))
 const crossings = computed(() => findProfileContourCrossings(samples.value, PROFILE_LEVELS))
 
@@ -48,18 +58,15 @@ const profileStats = computed(() => {
     if (s.elevation < minH) minH = s.elevation
   }
   const totalMeters = samples.value[samples.value.length - 1]?.distanceMeters ?? 0
-  // 计算剖面垂直夸张倍数 = (纵轴每米像素) / (横轴每米像素)
   const plotW = PROF_W - PAD_L - PAD_R
   const plotH = PROF_H - PAD_T - PAD_B
-  const pxPerMeterX = plotW / Math.max(totalMeters, 1)
-  const pxPerMeterY = plotH / (ELEV_MAX - ELEV_MIN)
-  const exaggeration = pxPerMeterY / pxPerMeterX
+  const scale = formatProfileScaleRelation(totalMeters, plotW, plotH, ELEV_MAX - ELEV_MIN)
 
   return {
     maxH: Math.round(maxH),
     minH: Math.round(minH),
     totalMeters: Math.round(totalMeters),
-    exaggeration: exaggeration.toFixed(1),
+    scale,
   }
 })
 
@@ -123,15 +130,13 @@ function startDrag(handle: 'A' | 'B', e: PointerEvent): void {
 function handleMapPointerMove(e: PointerEvent): void {
   if (!draggingHandle.value || !mapSvgRef.value) return
   const rect = mapSvgRef.value.getBoundingClientRect()
-  const nx = Math.max(-0.92, Math.min(0.92, ((e.clientX - rect.left) / rect.width) * 2 - 1))
-  const nz = Math.max(-0.92, Math.min(0.92, ((e.clientY - rect.top) / rect.height) * 2 - 1))
-  const snapped: TerrainPoint = {
-    x: Math.round(nx * 100) / 100,
-    z: Math.round(nz * 100) / 100,
-  }
+  const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1
+  const nz = ((e.clientY - rect.top) / rect.height) * 2 - 1
   if (draggingHandle.value === 'A') {
+    const snapped = clampProfileEndpoint({ x: nx, z: nz }, pointB)
     emit('updateEndpoints', snapped, pointB)
   } else {
+    const snapped = clampProfileEndpoint({ x: nx, z: nz }, pointA)
     emit('updateEndpoints', pointA, snapped)
   }
 }
@@ -199,11 +204,12 @@ onMounted(() => {
             @pointermove="handleMapPointerMove"
             @pointerup="endDrag"
             @pointercancel="endDrag"
+            @lostpointercapture="endDrag"
           >
             <path
-              v-for="lvl in contours"
+              v-for="lvl in contourPaths"
               :key="lvl.elevation"
-              :d="contourPathD(lvl.segments)"
+              :d="lvl.pathD"
               fill="none"
               :stroke="lvl.elevation === 0 ? '#0284c7' : lvl.isBathymetry ? '#1d4ed8' : '#334155'"
               :stroke-width="lvl.elevation === 0 ? 1.4 : 0.9"
@@ -251,8 +257,14 @@ onMounted(() => {
         <!-- 卡片 2：实时同源 SVG 地形剖面曲线（呼应教材 P28 图 1.43） -->
         <div class="bottom-profile-card">
           <div class="profile-header">
-            <span class="profile-title">AB 剖面 · 约 {{ profileStats.totalMeters }}m</span>
-            <span class="exag-tag">夸张 {{ profileStats.exaggeration }}×</span>
+            <span class="profile-title">
+              {{
+                profileStats.scale.kind === 'zero'
+                  ? 'AB 剖面 · 端点重合'
+                  : `AB 剖面 · 约 ${profileStats.totalMeters}m`
+              }}
+            </span>
+            <span class="exag-tag">{{ profileStats.scale.label }}</span>
           </div>
 
           <div class="profile-svg-box">

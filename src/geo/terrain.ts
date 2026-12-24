@@ -79,6 +79,28 @@ export const TERRAIN_SPAN_METERS: Record<TerrainModelId, number> = {
   'five-landforms': 40000, // 40 km × 40 km，海拔 -600m ~ 5200m
 }
 
+/** 综合山体陆地等高距（米），与等高线图角标及提取层级保持同源一致 */
+export const MOUNTAIN_CONTOUR_INTERVAL = 50
+
+/** 综合山体水平切面滑块上限（600m 略高于 ~580m 主峰，用于演示“高于山峰则无等高线交线”） */
+export const MOUNTAIN_SLICE_MAX = 600
+
+/** 综合山体水深线（负海拔）与等间隔陆地等高线统一配置 */
+const MOUNTAIN_BATHYMETRY_LEVELS = [-100] as const
+const MOUNTAIN_LAND_CONTOUR_LEVELS = Array.from(
+  { length: 12 },
+  (_, idx) => idx * MOUNTAIN_CONTOUR_INTERVAL,
+) // 0, 50, 100, ..., 550
+
+export const MOUNTAIN_CONTOUR_LEVELS: readonly number[] = [
+  ...MOUNTAIN_BATHYMETRY_LEVELS,
+  ...MOUNTAIN_LAND_CONTOUR_LEVELS,
+]
+
+export const FIVE_LANDFORMS_CONTOUR_LEVELS: readonly number[] = [
+  -200, 0, 200, 500, 1000, 2000, 3000, 5000,
+]
+
 /** 教材 P27 图 1.42 风格高度表（单位：米） */
 export const HYPSOMETRIC_BANDS: readonly HypsometricBand[] = [
   { min: 5000, max: 9000, label: '5000 以上（雪被）', color: '#f1f5f9', rgb: [241, 245, 249] },
@@ -99,7 +121,7 @@ export const MOUNTAIN_PARTS: readonly MountainPartMeta[] = [
     name: '山峰',
     point: { x: 0.34, z: -0.04 },
     rule: '等高线闭合，数值从中间向四周逐渐降低',
-    detail: '东侧主峰海拔约 580 米，西侧另有一座约 450 米的次峰，两峰顶端等高线均呈闭合环状且内高外低。',
+    detail: '东侧主峰海拔约 580 米，西侧另有一座约 400 米的次峰，两峰顶端等高线均呈闭合环状且内高外低。',
   },
   {
     id: 'ridge',
@@ -111,9 +133,9 @@ export const MOUNTAIN_PARTS: readonly MountainPartMeta[] = [
   {
     id: 'valley',
     name: '山谷',
-    point: { x: -0.02, z: 0.44 },
+    point: { x: -0.02, z: 0.28 },
     rule: '等高线的弯曲部分向高处凸出',
-    detail: '两峰南侧之间向下切入的凹槽，两侧高中间低，水流容易在此汇集成小溪，等高线朝高海拔方向弯曲。',
+    detail: '两峰南侧之间向下切入的陆地凹槽，两侧高中间低，水流容易在此汇集成小溪，等高线朝高海拔方向弯曲。',
   },
   {
     id: 'cliff',
@@ -181,7 +203,7 @@ function sigmoid(v: number): number {
 }
 
 /**
- * 综合山体高度场（单位：米，范围约 -200m ~ +585m）。
+ * 综合山体高度场（单位：米，范围约 -200m ~ +582m）。
  * 同步服务于视图 ⑨（海拔/等高线/四类山体部位）与视图 ⑪（AB 线地形剖面）。
  */
 export function getMountainPartsElevation(x: number, z: number): number {
@@ -189,8 +211,8 @@ export function getMountainPartsElevation(x: number, z: number): number {
   const r2 = (x * x) / 0.72 + (z * z) / 0.52
   const islandBase = -210 + 420 * Math.exp(-0.92 * r2)
 
-  // 东主峰（精确落在 x=0.34, z=-0.04 处，峰值约 575m），东侧 x=0.56 处加陡峭断崖骤降
-  const eastPeakRaw = 385 * gauss2D(x, z, 0.35, -0.04, 0.25, 0.22)
+  // 东主峰（精确落在 x=0.34, z=-0.04 处，峰值约 580m），东侧 x=0.56 处加陡峭断崖骤降
+  const eastPeakRaw = 425 * gauss2D(x, z, 0.34, -0.04, 0.25, 0.22)
   const cliffZ = (z + 0.04) / 0.30
   const cliffDrop = 1 - 0.90 * sigmoid((x - 0.56) * 42) * Math.exp(-(cliffZ * cliffZ))
   const eastPeak = eastPeakRaw * cliffDrop
@@ -205,11 +227,11 @@ export function getMountainPartsElevation(x: number, z: number): number {
   const vRidge = (-rx + rz) * 0.7071
   const ridge = 140 * Math.exp(-0.5 * ((uRidge / 0.28) ** 2 + (vRidge / 0.10) ** 2))
 
-  // 南侧山谷（在两峰南侧切入一条向高处凹进的河谷，使等高线向高处凸出）
+  // 南侧山谷（在两峰南侧陆地切入一条向高处凹进的河谷，谷底保持正海拔避免落入海洋色带）
   const valleyDepth =
-    -155 *
-    Math.exp(-0.5 * (((x + 0.02) / 0.115) ** 2 + ((z - 0.36) / 0.24) ** 2)) *
-    sigmoid((z - 0.08) * 10)
+    -115 *
+    Math.exp(-0.5 * (((x + 0.02) / 0.115) ** 2 + ((z - 0.30) / 0.22) ** 2)) *
+    sigmoid((z - 0.04) * 10)
 
   return islandBase + eastPeak + westPeak + ridge + valleyDepth
 }
@@ -271,6 +293,48 @@ export function getRelativeHeight(elevA: number, elevB: number): number {
   return Math.abs(elevA - elevB)
 }
 
+interface CachedElevationGrid {
+  grid: Float32Array
+  min: number
+  max: number
+}
+
+/** 按 (modelId, resolution) 缓存采样高度矩阵，避免拖动切面滑块或切换视图时重复计算 Math.exp */
+const elevationGridCache = new Map<string, CachedElevationGrid>()
+
+function getSampledElevationGrid(modelId: TerrainModelId, resolution: number): CachedElevationGrid {
+  const key = `${modelId}:${resolution}`
+  const cached = elevationGridCache.get(key)
+  if (cached) return cached
+
+  const stride = resolution + 1
+  const grid = new Float32Array(stride * stride)
+  let min = Infinity
+  let max = -Infinity
+  for (let iz = 0; iz <= resolution; iz++) {
+    const z = -1 + (iz / resolution) * 2
+    for (let ix = 0; ix <= resolution; ix++) {
+      const x = -1 + (ix / resolution) * 2
+      const v = getTerrainElevation(modelId, x, z)
+      grid[iz * stride + ix] = v
+      if (v < min) min = v
+      if (v > max) max = v
+    }
+  }
+  const entry: CachedElevationGrid = { grid, min, max }
+  elevationGridCache.set(key, entry)
+  return entry
+}
+
+/** 获取地形模型在采样网格上的真实最低/最高海拔（米），用于控件范围与无交线提示 */
+export function getTerrainElevationRange(
+  modelId: TerrainModelId,
+  resolution = 64,
+): { min: number; max: number } {
+  const { min, max } = getSampledElevationGrid(modelId, resolution)
+  return { min, max }
+}
+
 /**
  * 使用 Marching Squares 从同源高度场提取指定海拔集合的等高线/等深线线段。
  */
@@ -279,16 +343,8 @@ export function extractContourLevels(
   levels: readonly number[],
   resolution = 68,
 ): ContourLevel[] {
-  // 采样 (resolution + 1) × (resolution + 1) 高程网格
   const stride = resolution + 1
-  const grid = new Float32Array(stride * stride)
-  for (let iz = 0; iz <= resolution; iz++) {
-    const z = -1 + (iz / resolution) * 2
-    for (let ix = 0; ix <= resolution; ix++) {
-      const x = -1 + (ix / resolution) * 2
-      grid[iz * stride + ix] = getTerrainElevation(modelId, x, z)
-    }
-  }
+  const { grid } = getSampledElevationGrid(modelId, resolution)
 
   const step = 2 / resolution
 
@@ -428,4 +484,110 @@ export function findProfileContourCrossings(
     }
   }
   return crossings.sort((a, b) => a.t - b.t)
+}
+
+/** 剖切线 A、B 两端点在归一化坐标系下的最小允许间距（0.08 对应综合山体 160m） */
+export const MIN_PROFILE_ENDPOINT_SPAN = 0.08
+
+/**
+ * 约束剖切线拖动端点的边界与最小间距，防止 A、B 两点重合产生零长度无效剖面。
+ */
+export function clampProfileEndpoint(
+  candidate: TerrainPoint,
+  anchor: TerrainPoint,
+  minSpan = MIN_PROFILE_ENDPOINT_SPAN,
+  limit = 0.92,
+): TerrainPoint {
+  const clampVal = (v: number) => Math.max(-limit, Math.min(limit, v))
+  const round2 = (v: number) => Math.round(v * 100) / 100
+
+  const cx = clampVal(candidate.x)
+  const cz = clampVal(candidate.z)
+  const dx = cx - anchor.x
+  const dz = cz - anchor.z
+  const dist = Math.hypot(dx, dz)
+
+  if (dist >= minSpan) {
+    const snapped = { x: round2(cx), z: round2(cz) }
+    if (Math.hypot(snapped.x - anchor.x, snapped.z - anchor.z) >= minSpan - 1e-4) {
+      return snapped
+    }
+  }
+
+  // 优先沿当前拖动方向外推到 minSpan；若几乎重合则向背离边界的水平方向推开
+  const dirX = dist > 1e-6 ? dx / dist : anchor.x >= 0 ? -1 : 1
+  const dirZ = dist > 1e-6 ? dz / dist : 0
+  const pushed = {
+    x: round2(clampVal(anchor.x + dirX * minSpan)),
+    z: round2(clampVal(anchor.z + dirZ * minSpan)),
+  }
+  if (Math.hypot(pushed.x - anchor.x, pushed.z - anchor.z) >= minSpan - 0.005) {
+    return pushed
+  }
+
+  // 当锚点紧贴画布角落导致主方向被边界截断时，从 8 个方向中选离光标最近的合法点
+  const fallbackDirs: readonly [number, number][] = [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+    [Math.SQRT1_2, Math.SQRT1_2],
+    [-Math.SQRT1_2, Math.SQRT1_2],
+    [Math.SQRT1_2, -Math.SQRT1_2],
+    [-Math.SQRT1_2, -Math.SQRT1_2],
+  ]
+  let best: TerrainPoint = pushed
+  let bestCursorDist = Infinity
+  for (const [ux, uz] of fallbackDirs) {
+    const pt = {
+      x: round2(clampVal(anchor.x + ux * (minSpan + 0.005))),
+      z: round2(clampVal(anchor.z + uz * (minSpan + 0.005))),
+    }
+    if (Math.hypot(pt.x - anchor.x, pt.z - anchor.z) < minSpan - 0.005) continue
+    const d = Math.hypot(pt.x - cx, pt.z - cz)
+    if (d < bestCursorDist) {
+      bestCursorDist = d
+      best = pt
+    }
+  }
+  return best
+}
+
+export interface ProfileScaleRelation {
+  kind: 'zero' | 'compressed' | 'equal' | 'exaggerated'
+  ratio: number
+  label: string
+}
+
+/**
+ * 计算地形剖面图垂直比例与水平比例的关系，输出符合地理教学语义的文案：
+ * - 剖切线长度为 0：提示拉开端点，杜绝误导性的“夸张 0.0×”；
+ * - 比例 > 1：垂直夸张；接近 1：水平与垂直等比例；< 1：垂直压缩（并保留足够有效数字）。
+ */
+export function formatProfileScaleRelation(
+  totalMeters: number,
+  plotWidthPx: number,
+  plotHeightPx: number,
+  elevSpanMeters: number,
+): ProfileScaleRelation {
+  if (!Number.isFinite(totalMeters) || totalMeters < 1) {
+    return { kind: 'zero', ratio: 0, label: '请拉开 A、B 端点' }
+  }
+  const pxPerMeterX = plotWidthPx / totalMeters
+  const pxPerMeterY = plotHeightPx / Math.max(elevSpanMeters, 1)
+  const ratio = pxPerMeterY / pxPerMeterX
+
+  if (ratio > 1.05) {
+    return { kind: 'exaggerated', ratio, label: `垂直夸张 ${ratio.toFixed(1)}×` }
+  }
+  if (ratio >= 0.95) {
+    return { kind: 'equal', ratio, label: '水平与垂直等比例' }
+  }
+  if (ratio >= 0.1) {
+    return { kind: 'compressed', ratio, label: `垂直压缩 ${ratio.toFixed(2)}×` }
+  }
+  if (ratio >= 0.001) {
+    return { kind: 'compressed', ratio, label: `垂直压缩 ${ratio.toFixed(3)}×` }
+  }
+  return { kind: 'compressed', ratio, label: '垂直压缩 <0.001×' }
 }

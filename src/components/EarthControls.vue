@@ -60,11 +60,7 @@ function handleYearSliderInput(e: Event): void {
 }
 
 function isNearTerm(term: SolarTermPreset): boolean {
-  const d = Math.min(
-    Math.abs(orbitSnap.value.yearProgress - term.yearProgress),
-    1 - Math.abs(orbitSnap.value.yearProgress - term.yearProgress),
-  )
-  return d < 0.016
+  return orbitSnap.value.exactTermId === term.id
 }
 </script>
 
@@ -304,7 +300,9 @@ function isNearTerm(term: SolarTermPreset): boolean {
         <div class="slider-col">
           <div class="slider-meta">
             <span>一年公转轨道</span>
-            <strong class="tabular-num">约 {{ orbitSnap.approxDate }}</strong>
+            <strong class="tabular-num">
+              {{ orbitSnap.isExactTerm ? orbitSnap.approxDate : `约 ${orbitSnap.approxDate}` }}
+            </strong>
           </div>
           <input
             type="range"

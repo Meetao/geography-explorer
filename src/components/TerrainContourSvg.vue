@@ -2,7 +2,10 @@
 import { computed, onMounted, useTemplateRef, watch } from 'vue'
 import {
   FIVE_LANDFORMS,
+  FIVE_LANDFORMS_CONTOUR_LEVELS,
   HYPSOMETRIC_BANDS,
+  MOUNTAIN_CONTOUR_INTERVAL,
+  MOUNTAIN_CONTOUR_LEVELS,
   MOUNTAIN_PARTS,
   extractContourLevels,
   getHypsometricBand,
@@ -37,18 +40,27 @@ const SVG_SIZE = 320
 const bgCanvasRef = useTemplateRef<HTMLCanvasElement>('bgCanvas')
 
 const contourLevelsConfig = computed(() =>
-  modelId === 'mountain-parts'
-    ? [-100, 0, 100, 150, 200, 250, 300, 350, 400, 450, 500, 550]
-    : [-200, 0, 200, 500, 1000, 2000, 3000, 5000],
+  modelId === 'mountain-parts' ? MOUNTAIN_CONTOUR_LEVELS : FIVE_LANDFORMS_CONTOUR_LEVELS,
 )
 
-/** 同源等高线线段集合（仅随 modelId 变化重新提取） */
-const contours = computed(() => extractContourLevels(modelId, contourLevelsConfig.value, 64))
+/** 同源等高线线段与预生成 SVG path（仅随 modelId 变化重算，避免交互重渲染反复拼接字符串） */
+const contourPaths = computed(() =>
+  extractContourLevels(modelId, contourLevelsConfig.value, 64).map((lvl) => ({
+    elevation: lvl.elevation,
+    isBathymetry: lvl.isBathymetry,
+    pathD: contourPathD(lvl.segments),
+  })),
+)
 
-/** 若开启水平切面滑块，额外高亮当前切面海拔的等高线 */
-const activeSliceContour = computed(() => {
+/** 若开启水平切面滑块，额外高亮当前切面海拔的等高线（缓存 path 与是否有交线状态） */
+const activeSliceInfo = computed(() => {
   if (modelId !== 'mountain-parts' || sliceElevation === null) return null
-  return extractContourLevels(modelId, [sliceElevation], 64)[0] ?? null
+  const lvl = extractContourLevels(modelId, [sliceElevation], 64)[0]
+  const hasSegments = Boolean(lvl && lvl.segments.length > 0)
+  return {
+    hasSegments,
+    pathD: hasSegments && lvl ? contourPathD(lvl.segments) : '',
+  }
 })
 
 const features = computed(() =>
@@ -175,9 +187,9 @@ function handleSvgClick(e: MouseEvent): void {
           >
             <!-- 同源等高线/等深线 -->
             <path
-              v-for="lvl in contours"
+              v-for="lvl in contourPaths"
               :key="lvl.elevation"
-              :d="contourPathD(lvl.segments)"
+              :d="lvl.pathD"
               fill="none"
               :stroke="
                 lvl.elevation === 0
@@ -194,8 +206,8 @@ function handleSvgClick(e: MouseEvent): void {
 
             <!-- 当前切面高度高亮等高线 -->
             <path
-              v-if="activeSliceContour && activeSliceContour.segments.length > 0"
-              :d="contourPathD(activeSliceContour.segments)"
+              v-if="activeSliceInfo && activeSliceInfo.hasSegments"
+              :d="activeSliceInfo.pathD"
               fill="none"
               stroke="#facc15"
               stroke-width="2.6"
@@ -254,7 +266,7 @@ function handleSvgClick(e: MouseEvent): void {
           <!-- 左上角等高距与指北角标 -->
           <div class="contour-meta-chip">
             <span>↑ 北 N</span>
-            <span v-if="modelId === 'mountain-parts'">等高距 50m</span>
+            <span v-if="modelId === 'mountain-parts'">等高距 {{ MOUNTAIN_CONTOUR_INTERVAL }}m</span>
             <span v-else>分层设色</span>
           </div>
         </div>

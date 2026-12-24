@@ -32,6 +32,7 @@ export interface ScaleBarInfo {
 }
 
 export type EightDirection = '正北' | '东北' | '正东' | '东南' | '正南' | '西南' | '正西' | '西北'
+export type GeographicDirection = EightDirection | '同一点'
 
 const NICE_SCALE_METERS = [
   5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 5000, 10000,
@@ -39,6 +40,8 @@ const NICE_SCALE_METERS = [
 
 /**
  * 根据当前“每 CSS 像素代表多少米”计算与之严格联动的线段比例尺与数字比例尺。
+ * 数字比例尺分母直接按真实像素比例四舍五入到整数，确保学生用
+ * “实地距离 = 图上距离 × 比例尺分母”反向验算时与页面实地距离一致。
  */
 export function computeScaleBar(
   metersPerCssPx: number,
@@ -47,7 +50,7 @@ export function computeScaleBar(
   const safeMpp = Math.max(metersPerCssPx, 1e-4)
   // 数字比例尺：图上 1cm（约 37.795 px）对应实地 (safeMpp * CSS_PX_PER_CM) 米 = *100 厘米
   const rawDenominator = safeMpp * CSS_PX_PER_CM * 100
-  const denominator = roundNiceDenominator(rawDenominator)
+  const denominator = Math.max(1, Math.round(rawDenominator))
 
   // 从候选整洁米数里挑最接近 targetBarPx（落在 52px~128px 区间）的刻度
   const idealMeters = safeMpp * targetBarPx
@@ -78,14 +81,6 @@ export function computeScaleBar(
   }
 }
 
-function roundNiceDenominator(raw: number): number {
-  if (raw < 100) return Math.max(10, Math.round(raw / 10) * 10)
-  if (raw < 1000) return Math.round(raw / 50) * 50
-  if (raw < 10000) return Math.round(raw / 100) * 100
-  if (raw < 100000) return Math.round(raw / 500) * 500
-  return Math.round(raw / 1000) * 1000
-}
-
 function formatSpacedInt(n: number): string {
   return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ')
 }
@@ -103,13 +98,13 @@ export function getMapDistanceCm(a: MapPoint, b: MapPoint, metersPerCssPx: numbe
 
 /**
  * 判读点 target 相对于点 origin 的真实地理八方位（按指向标，不受地图旋转影响）。
- * 坐标系：+x 为东，-y 为北。
+ * 坐标系：+x 为东，-y 为北；两点重合时返回 '同一点'，避免零向量误判为正南。
  * 方位角 azimuth（以正北为 0°，顺时针增加：正东 90°、正南 180°、正西 270°）。
  */
-export function getGeographicDirection(origin: MapPoint, target: MapPoint): EightDirection {
+export function getGeographicDirection(origin: MapPoint, target: MapPoint): GeographicDirection {
   const dx = target.x - origin.x
   const dy = target.y - origin.y
-  return vectorToEightDirection(dx, dy)
+  return vectorToDirection(dx, dy)
 }
 
 /**
@@ -120,7 +115,7 @@ export function getScreenVisualDirection(
   origin: MapPoint,
   target: MapPoint,
   rotationDeg: number,
-): EightDirection {
+): GeographicDirection {
   const dx = target.x - origin.x
   const dy = target.y - origin.y
   const rad = (rotationDeg * Math.PI) / 180
@@ -130,10 +125,12 @@ export function getScreenVisualDirection(
   // x' = x*cos - y*sin, y' = x*sin + y*cos
   const rx = dx * cos - dy * sin
   const ry = dx * sin + dy * cos
-  return vectorToEightDirection(rx, ry)
+  return vectorToDirection(rx, ry)
 }
 
-function vectorToEightDirection(dx: number, dy: number): EightDirection {
+function vectorToDirection(dx: number, dy: number): GeographicDirection {
+  // 零距离不存在相对方位，显式返回 '同一点'，防止 atan2(0, -0) 映射到正南
+  if (Math.hypot(dx, dy) < 1e-6) return '同一点'
   // 正北为 (0, -1)，正东为 (1, 0)
   const rad = Math.atan2(dx, -dy)
   const deg = ((rad * 180) / Math.PI + 360) % 360

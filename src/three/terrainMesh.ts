@@ -1,14 +1,17 @@
 import * as THREE from 'three'
 import {
   FIVE_LANDFORMS,
+  FIVE_LANDFORMS_CONTOUR_LEVELS,
+  MOUNTAIN_CONTOUR_LEVELS,
   MOUNTAIN_PARTS,
   TERRAIN_SPAN_METERS,
   extractContourLevels,
   getHypsometricBand,
   getTerrainElevation,
   type TerrainModelId,
+  type TerrainPoint,
 } from '@/geo/terrain'
-import { createTextSprite } from './earthPrimitives'
+import { createTextSprite, disposeObject3D } from './earthPrimitives'
 
 export interface TerrainVisualConfig {
   modelId: TerrainModelId
@@ -26,18 +29,19 @@ export const TERRAIN_VISUAL_CONFIGS: Record<TerrainModelId, TerrainVisualConfig>
   'mountain-parts': {
     modelId: 'mountain-parts',
     halfSize: 1.8,
-    // 水平跨度 4000m 映射到 3.6 世界单位（0.0009 单位/米）；高度 580m 若映射到 0.92 单位则 verticalScale=0.00158，垂直夸张约 1.8×
+    // 水平跨度 4000m 映射到 3.6 世界单位（0.0009 单位/米）；高度 580m 映射到 ~0.94 单位，垂直夸张约 1.8×
     verticalScale: 0.00162,
     verticalExaggeration: 1.8,
-    contourLevels: [-100, 0, 100, 200, 300, 400, 500],
+    // 3D 表面按 50m 同源等高距（含 50m 与 -100m）叠加，主等高线（100m 整数倍）更醒目
+    contourLevels: MOUNTAIN_CONTOUR_LEVELS,
   },
   'five-landforms': {
     modelId: 'five-landforms',
     halfSize: 1.8,
-    // 水平跨度 40000m 映射到 3.6 世界单位（0.00009 单位/米）；高度 5200m 映射到 1.04 单位则 verticalScale=0.00020，垂直夸张约 2.2×
+    // 水平跨度 40000m 映射到 3.6 世界单位（0.00009 单位/米）；高度 5200m 映射到 1.04 单位，垂直夸张约 2.2×
     verticalScale: 0.0002,
     verticalExaggeration: 2.2,
-    contourLevels: [-200, 0, 200, 500, 1000, 2000, 3000, 5000],
+    contourLevels: FIVE_LANDFORMS_CONTOUR_LEVELS,
   },
 }
 
@@ -48,6 +52,9 @@ export interface BuiltTerrainModel {
   slicePlane: THREE.Mesh
   sliceLineGroup: THREE.Group
   markersGroup: THREE.Group
+  /** 3D 视图同步展示的甲乙两点或单点拾取标柱组 */
+  comparePointsGroup: THREE.Group
+  compareLabelSprites: THREE.Sprite[]
   labelSprites: THREE.Sprite[]
   config: TerrainVisualConfig
 }
@@ -139,11 +146,18 @@ export function buildTerrainModel(modelId: TerrainModelId): BuiltTerrainModel {
     }
     const lineGeo = new THREE.BufferGeometry()
     lineGeo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3))
-    const color = lvl.elevation === 0 ? 0xf8fafc : lvl.isBathymetry ? 0xbae6fd : 0x1e293b
+    const color =
+      lvl.elevation === 0
+        ? 0xf8fafc
+        : lvl.isBathymetry
+          ? 0xbae6fd
+          : lvl.elevation % 100 === 0
+            ? 0x1e293b
+            : 0x475569
     const lineMat = new THREE.LineBasicMaterial({
       color,
       transparent: true,
-      opacity: lvl.elevation === 0 ? 0.9 : 0.72,
+      opacity: lvl.elevation === 0 ? 0.9 : lvl.elevation % 100 === 0 ? 0.72 : 0.45,
     })
     contourLinesGroup.add(new THREE.LineSegments(lineGeo, lineMat))
   }
@@ -187,16 +201,27 @@ export function buildTerrainModel(modelId: TerrainModelId): BuiltTerrainModel {
     const labelText = `${item.name} ${Math.round(elev)}m`
     const sprite = createTextSprite(labelText, {
       borderColor: 'rgba(250, 204, 21, 0.85)',
-      scale: 0.145,
+      fontSize: 21,
+      scale: 0.118,
       occludeBackface: false,
       center: [0.5, -0.32],
     })
-    sprite.position.set(wx, wy + 0.08, wz)
+    sprite.position.set(wx, wy + 0.075, wz)
     sprite.userData.featureId = item.id
+    sprite.userData.featureName = item.name
+    sprite.userData.featurePoint = item.point
+    sprite.userData.mergedByCompare = false
+    sprite.userData.isTerrainLabel = true
+    sprite.userData.baseCenterX = 0.5
+    sprite.userData.baseCenterY = -0.32
     labelSprites.push(sprite)
     markersGroup.add(sprite)
   }
   root.add(markersGroup)
+
+  // 5b. 3D 表面点选 / 甲乙两点相对高度同步标注层
+  const comparePointsGroup = new THREE.Group()
+  root.add(comparePointsGroup)
 
   // 6. 底座边框与指北标注，建立立体方位感
   const boxEdges = new THREE.LineLoop(
@@ -220,9 +245,116 @@ export function buildTerrainModel(modelId: TerrainModelId): BuiltTerrainModel {
     slicePlane,
     sliceLineGroup,
     markersGroup,
+    comparePointsGroup,
+    compareLabelSprites: [],
     labelSprites,
     config: cfg,
   }
+}
+
+/**
+ * 同步更新 3D 地形表面的甲乙两点或单点拾取标柱与悬浮海拔标签（返回新创建的 Sprite 供缩放管理）。
+ * 仅当甲乙点与特征点坐标严格重合（误差 < 1e-6）时才合并名称为「甲 · 山峰 580m」并隐藏原特征标签；
+ * 普通邻近测点保持独立名称与真实海拔，仅轻微错开垂直高度避免重叠，绝不混淆教学概念。
+ */
+export function updateTerrainPickedMarkers(
+  model: BuiltTerrainModel,
+  points: readonly { label: string; point: TerrainPoint; colorHex: number; borderColor: string }[],
+): THREE.Sprite[] {
+  disposeObject3D(model.comparePointsGroup)
+  model.comparePointsGroup.clear()
+  model.compareLabelSprites = []
+
+  // 先恢复所有原始特征点标签，再按本轮严格重合情况按需合并隐藏
+  const featureSprites: THREE.Sprite[] = []
+  for (const child of model.markersGroup.children) {
+    if (child instanceof THREE.Sprite && child.userData.featurePoint) {
+      child.userData.mergedByCompare = false
+      child.visible = true
+      featureSprites.push(child)
+    }
+  }
+
+  if (points.length === 0) return []
+
+  const cfg = model.config
+  const worldPositions: THREE.Vector3[] = []
+  const EXACT_POINT_EPSILON = 1e-6
+
+  for (const item of points) {
+    const elev = getTerrainElevation(cfg.modelId, item.point.x, item.point.z)
+    const wx = item.point.x * cfg.halfSize
+    const wz = item.point.z * cfg.halfSize
+    const wy = elev * cfg.verticalScale
+    worldPositions.push(new THREE.Vector3(wx, wy + 0.035, wz))
+
+    // 严格坐标重合时合并名称、隐藏原特征标签，并继承其 featureId 保持可点击高亮山体部位
+    let mergedFeatureName: string | null = null
+    let mergedFeatureId: string | null = null
+    for (const fsp of featureSprites) {
+      const fpt = fsp.userData.featurePoint as TerrainPoint
+      const dx = Math.abs(item.point.x - fpt.x)
+      const dz = Math.abs(item.point.z - fpt.z)
+      if (dx < EXACT_POINT_EPSILON && dz < EXACT_POINT_EPSILON) {
+        fsp.userData.mergedByCompare = true
+        fsp.visible = false
+        mergedFeatureName = fsp.userData.featureName as string
+        mergedFeatureId = (fsp.userData.featureId as string | undefined) ?? null
+        break
+      }
+    }
+
+    // 海平面至地表点的铅垂柱，直观建立“海拔高出海平面”空间感
+    const stemPts = [new THREE.Vector3(wx, 0, wz), new THREE.Vector3(wx, wy + 0.03, wz)]
+    const stem = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints(stemPts),
+      new THREE.LineBasicMaterial({ color: item.colorHex, transparent: true, opacity: 0.85 }),
+    )
+    model.comparePointsGroup.add(stem)
+
+    const sphere = new THREE.Mesh(
+      new THREE.SphereGeometry(0.045, 14, 14),
+      new THREE.MeshBasicMaterial({ color: item.colorHex }),
+    )
+    sphere.position.set(wx, wy + 0.035, wz)
+    model.comparePointsGroup.add(sphere)
+
+    const displayLabel = mergedFeatureName
+      ? `${item.label} · ${mergedFeatureName} ${Math.round(elev)}m`
+      : `${item.label} ${Math.round(elev)}m`
+    const sp = createTextSprite(displayLabel, {
+      bgColor: 'rgba(10, 17, 30, 0.90)',
+      textColor: '#ffffff',
+      borderColor: item.borderColor,
+      fontSize: 21,
+      scale: 0.122,
+      occludeBackface: false,
+      center: [0.5, -0.4],
+    })
+    sp.position.set(wx, wy + 0.095, wz)
+    sp.userData.displayLabel = displayLabel
+    sp.userData.isCompareMarker = true
+    sp.userData.isTerrainLabel = true
+    sp.userData.baseCenterX = 0.5
+    sp.userData.baseCenterY = -0.4
+    if (mergedFeatureId) {
+      sp.userData.featureId = mergedFeatureId
+    }
+    model.compareLabelSprites.push(sp)
+    model.comparePointsGroup.add(sp)
+  }
+
+  // 若同时有甲乙两点，绘制空间连线凸显相对高度差
+  if (worldPositions.length === 2) {
+    const linkGeo = new THREE.BufferGeometry().setFromPoints(worldPositions)
+    const link = new THREE.Line(
+      linkGeo,
+      new THREE.LineBasicMaterial({ color: 0xf8fafc, transparent: true, opacity: 0.78 }),
+    )
+    model.comparePointsGroup.add(link)
+  }
+
+  return model.compareLabelSprites
 }
 
 /** 更新视图 ⑨ 水平切面高度与高亮切线（呼应图 1.35） */

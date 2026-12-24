@@ -12,6 +12,13 @@ import {
 } from '@/geo/coordinates'
 import { getOrbitSnapshot, type ClimateZoneId } from '@/geo/seasons'
 import {
+  HYPSOMETRIC_BANDS,
+  getHypsometricBand,
+  getRelativeHeight,
+  getTerrainElevation,
+  type TerrainPoint,
+} from '@/geo/terrain'
+import {
   EarthStageManager,
   type CameraPreset,
   type EarthSceneState,
@@ -26,6 +33,8 @@ const { state, active = true } = defineProps<{
 const emit = defineEmits<{
   pickCoord: [coord: GeoCoord]
   pickZone: [zoneId: ClimateZoneId]
+  pickTerrainFeature: [featureId: string]
+  pickTerrainPoint: [point: TerrainPoint]
   syncUtc: [utcHours: number]
   syncYearProgress: [yearProgress: number]
   setRevolutionView: [view: RevolutionViewMode]
@@ -35,6 +44,7 @@ const hostRef = useTemplateRef<HTMLDivElement>('stageHost')
 const textureState = shallowRef<'loading' | 'ready' | 'fallback'>('loading')
 const contextLost = shallowRef(false)
 const initError = shallowRef<string | null>(null)
+const hypsoCollapsed = shallowRef(false)
 
 let manager: EarthStageManager | null = null
 
@@ -59,6 +69,33 @@ const newyorkStatus = computed(() =>
 
 const orbitSnap = computed(() => getOrbitSnapshot(state.yearProgress))
 
+const isTerrain3D = computed(
+  () => state.mode === 'terrain-mountain-3d' || state.mode === 'terrain-landforms-3d',
+)
+
+const terrainCompareHud = computed(() => {
+  if (state.mode !== 'terrain-mountain-3d' || !state.terrainPointA || !state.terrainPointB) {
+    return null
+  }
+  const hA = Math.round(getTerrainElevation('mountain-parts', state.terrainPointA.x, state.terrainPointA.z))
+  const hB = Math.round(getTerrainElevation('mountain-parts', state.terrainPointB.x, state.terrainPointB.z))
+  return {
+    hA,
+    hB,
+    rel: Math.round(getRelativeHeight(hA, hB)),
+  }
+})
+
+const terrainPickedHud = computed(() => {
+  if (!isTerrain3D.value || !state.terrainPickedPoint) return null
+  const modelId = state.mode === 'terrain-mountain-3d' ? 'mountain-parts' : 'five-landforms'
+  const elev = Math.round(
+    getTerrainElevation(modelId, state.terrainPickedPoint.x, state.terrainPickedPoint.z),
+  )
+  const band = modelId === 'five-landforms' ? getHypsometricBand(elev) : null
+  return { elev, band }
+})
+
 function initManager(): void {
   const el = hostRef.value
   if (!el) return
@@ -68,6 +105,8 @@ function initManager(): void {
     manager = new EarthStageManager(el, state, {
       onPickCoord: (coord) => emit('pickCoord', coord),
       onPickZone: (zoneId) => emit('pickZone', zoneId),
+      onPickTerrainFeature: (fid) => emit('pickTerrainFeature', fid),
+      onPickTerrainPoint: (pt) => emit('pickTerrainPoint', pt),
       onSyncUtc: (hours) => emit('syncUtc', hours),
       onSyncYearProgress: (progress) => emit('syncYearProgress', progress),
       onTextureStateChange: (s) => {
@@ -77,6 +116,8 @@ function initManager(): void {
         contextLost.value = lost
       },
     })
+    // 新建 WebGL 上下文成功后必须清除旧实例残留的 contextLost 状态，确保错误遮罩立即消失
+    contextLost.value = false
     manager.setSuspended(!active)
   } catch (err) {
     initError.value = err instanceof Error ? err.message : '三维地球初始化失败'
@@ -99,34 +140,11 @@ watch(
   },
 )
 
-// 显式监听标量字段，避免 deep watch 带来的额外追踪开销
+// 父级通过 computed 输出不可变场景快照（所有嵌套坐标均展开生成新对象），直接监听快照引用即可零遗漏同步
 watch(
-  () => [
-    state.mode,
-    state.showAxis,
-    state.showGraticule,
-    state.showLatBands,
-    state.showContinentsOceans,
-    state.showMajorCountries,
-    state.hemisphereMode,
-    state.comparePrimeMeridian,
-    state.selectedCoord.lat,
-    state.selectedCoord.lon,
-    state.selectedLabel,
-    state.utcHours,
-    state.isPlaying,
-    state.showRotationArrows,
-    state.showCityComparison,
-    state.yearProgress,
-    state.isOrbitPlaying,
-    state.revolutionView,
-    state.selectedZoneId,
-    state.terrainShowContours,
-    state.terrainSliceElevation,
-    state.terrainHighlightId,
-  ],
-  () => {
-    manager?.applyState(state)
+  () => state,
+  (next) => {
+    manager?.applyState(next)
   },
 )
 
@@ -158,7 +176,7 @@ defineExpose({
     <div ref="stageHost" class="earth-stage-host" />
 
     <!-- 左上角轻 HUD：把原本堆在底部的实时读数提升为精致画布铭牌 -->
-    <div v-if="textureState === 'ready'" class="stage-hud-left">
+    <div v-if="textureState === 'ready' || isTerrain3D" class="stage-hud-left">
       <!-- ① 经纬网低中高纬图例 -->
       <div v-if="state.mode === 'globe-lines' && state.showLatBands" class="hud-card hud-legend">
         <span class="legend-item"><i class="swatch is-low" />低纬 0°–30°</span>
@@ -211,7 +229,7 @@ defineExpose({
       <div v-else-if="state.mode === 'revolution-seasons'" class="hud-card hud-orbit">
         <div class="hud-orbit-row">
           <strong class="hud-term">
-            {{ orbitSnap.nearTermName ? orbitSnap.nearTermName.split('（')[0] : `约 ${orbitSnap.approxDate}` }}
+            {{ orbitSnap.termShortLabel }}
           </strong>
           <span class="hud-subsolar tabular-num">直射 {{ formatLat(orbitSnap.subsolarLat, 1) }}</span>
         </div>
@@ -219,6 +237,56 @@ defineExpose({
           <span>北半球 <b>{{ orbitSnap.northSeason }}</b></span>
           <i class="meta-sep" />
           <span>南半球 <b>{{ orbitSnap.southSeason }}</b></span>
+        </div>
+      </div>
+
+      <!-- ⑨ 3D 综合山体：甲乙相对高度或点击拾取海拔实时铭牌 -->
+      <div v-else-if="state.mode === 'terrain-mountain-3d'" class="hud-card hud-terrain-pick">
+        <template v-if="terrainCompareHud">
+          <div class="hud-terrain-row tabular-num">
+            <span>甲 <b class="is-a">{{ terrainCompareHud.hA }}m</b></span>
+            <i class="meta-sep" />
+            <span>乙 <b class="is-b">{{ terrainCompareHud.hB }}m</b></span>
+          </div>
+          <div class="hud-terrain-sub tabular-num">
+            相对高度 <strong>{{ terrainCompareHud.rel }}m</strong> · 点山体改选甲乙
+          </div>
+        </template>
+        <template v-else-if="terrainPickedHud">
+          <div class="hud-terrain-row tabular-num">
+            <span>地表拾取海拔</span>
+            <strong>{{ terrainPickedHud.elev }}m</strong>
+          </div>
+          <div class="hud-terrain-sub">轻点 3D 山体或黄色标点查看部位</div>
+        </template>
+        <template v-else>
+          <div class="hud-terrain-sub">轻点 3D 山体任意位置拾取海拔</div>
+        </template>
+      </div>
+
+      <!-- ⑩ 3D 分层设色：常驻教材风格紧凑高度表（支持一键收折避免小屏遮挡） + 地表拾取海拔 -->
+      <div
+        v-else-if="state.mode === 'terrain-landforms-3d'"
+        class="hud-card hud-hypso"
+        :class="{ 'is-collapsed': hypsoCollapsed }"
+      >
+        <button
+          type="button"
+          class="hud-hypso-head"
+          :aria-expanded="!hypsoCollapsed"
+          @click="hypsoCollapsed = !hypsoCollapsed"
+        >
+          <span class="hud-hypso-title">高度表（米）</span>
+          <span v-if="terrainPickedHud" class="hud-hypso-pick tabular-num">
+            测点 {{ terrainPickedHud.elev }}m
+          </span>
+          <span class="hud-hypso-toggle">{{ hypsoCollapsed ? '展开' : '收起' }}</span>
+        </button>
+        <div v-if="!hypsoCollapsed" class="hud-hypso-grid">
+          <div v-for="band in HYPSOMETRIC_BANDS" :key="band.label" class="hud-hypso-item">
+            <i class="hud-hypso-swatch" :style="{ backgroundColor: band.color }" />
+            <span class="tabular-num">{{ band.label.replace(/（.*）/, '') }}</span>
+          </div>
         </div>
       </div>
     </div>
@@ -524,6 +592,109 @@ defineExpose({
 .hud-orbit-seasons b {
   color: var(--text-primary);
   font-weight: 600;
+}
+
+.hud-terrain-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 204px;
+}
+
+.hud-terrain-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.hud-terrain-row .is-a {
+  color: #fca5a5;
+}
+
+.hud-terrain-row .is-b {
+  color: #93c5fd;
+}
+
+.hud-terrain-sub {
+  font-size: 10.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.hud-terrain-sub strong {
+  color: var(--accent-warm-text);
+}
+
+.hud-hypso {
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 196px;
+  pointer-events: auto;
+}
+
+.hud-hypso.is-collapsed {
+  width: auto;
+}
+
+.hud-hypso-head {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.hud-hypso-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.hud-hypso-pick {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--accent-warm-text);
+  white-space: nowrap;
+}
+
+.hud-hypso-toggle {
+  font-size: 10px;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.hud-hypso-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px 6px;
+}
+
+.hud-hypso-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 9.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.hud-hypso-swatch {
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  border-radius: 2px;
+  border: 1px solid rgba(15, 23, 42, 0.45);
 }
 
 /* 右上角浮动工具组 */

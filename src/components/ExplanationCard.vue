@@ -78,11 +78,16 @@ watch(
 
 <style scoped>
 .explain-bar {
+  flex: 0 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   border-top: 1px solid var(--border-subtle);
   background: rgba(8, 14, 26, 0.56);
 }
 
 .explain-summary-trigger {
+  flex-shrink: 0;
   width: 100%;
   height: calc(40px + env(safe-area-inset-bottom));
   padding: 0 12px env(safe-area-inset-bottom);
@@ -151,12 +156,15 @@ watch(
 }
 
 .explain-drawer {
+  flex: 1 1 auto;
+  min-height: 0;
   padding: 2px 14px max(12px, env(safe-area-inset-bottom));
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-height: 220px;
+  max-height: min(220px, 38dvh);
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .drawer-head {

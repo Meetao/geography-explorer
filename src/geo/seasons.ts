@@ -32,6 +32,10 @@ export interface SolarTermPreset {
   id: SolarTermId
   name: string
   dateLabel: string
+  /** 教材标准锚定日期（如 6月22日），用于进度条分段插值与界面统一展示 */
+  anchorDate: string
+  /** 平年 0-based 年内日序（1月1日为 0），与 anchorDate 一一对应 */
+  anchorDayOfYear: number
   yearProgress: number
   northSeason: string
   southSeason: string
@@ -43,6 +47,8 @@ export const SOLAR_TERMS: readonly SolarTermPreset[] = [
     id: 'vernal-equinox',
     name: '春分',
     dateLabel: '3月20或21日',
+    anchorDate: '3月21日',
+    anchorDayOfYear: 79, // 31 + 28 + 20
     yearProgress: 0,
     northSeason: '春季',
     southSeason: '秋季',
@@ -51,6 +57,8 @@ export const SOLAR_TERMS: readonly SolarTermPreset[] = [
     id: 'summer-solstice',
     name: '夏至',
     dateLabel: '6月21或22日',
+    anchorDate: '6月22日',
+    anchorDayOfYear: 172, // 31 + 28 + 31 + 30 + 31 + 21
     yearProgress: 0.25,
     northSeason: '夏季',
     southSeason: '冬季',
@@ -59,6 +67,8 @@ export const SOLAR_TERMS: readonly SolarTermPreset[] = [
     id: 'autumnal-equinox',
     name: '秋分',
     dateLabel: '9月22或23日',
+    anchorDate: '9月23日',
+    anchorDayOfYear: 265, // 31 + 28 + 31 + 30 + 31 + 30 + 31 + 31 + 22
     yearProgress: 0.5,
     northSeason: '秋季',
     southSeason: '春季',
@@ -67,6 +77,8 @@ export const SOLAR_TERMS: readonly SolarTermPreset[] = [
     id: 'winter-solstice',
     name: '冬至',
     dateLabel: '12月22或23日',
+    anchorDate: '12月22日',
+    anchorDayOfYear: 355, // 365 - 10
     yearProgress: 0.75,
     northSeason: '冬季',
     southSeason: '夏季',
@@ -80,10 +92,16 @@ export interface OrbitSnapshot {
   orbitUnitPos: { x: number; y: number; z: number }
   /** 太阳直射点纬度（北正南负，范围 [-23.5, +23.5]） */
   subsolarLat: number
-  /** 近似日期文案（按春分 3月21日 起算） */
+  /** 按四个教材节气日期分段插值得到的公历日期 */
   approxDate: string
-  /** 若接近二分二至则返回对应节气名，否则为 null */
+  /** 若精确命中二分二至则返回其 ID，否则为 null */
+  exactTermId: SolarTermId | null
+  /** 当前是否处于准确节气位置（非节气前后过渡） */
+  isExactTerm: boolean
+  /** 处于二分二至或前后数日时返回对应节气文案，否则为 null */
   nearTermName: string | null
+  /** 供紧凑 HUD 与状态栏显示的短节气/日期标题 */
+  termShortLabel: string
   northSeason: string
   southSeason: string
   polarNote: string
@@ -116,18 +134,30 @@ export function getOrbitSnapshot(rawProgress: number): OrbitSnapshot {
   const dot = sunDirX * axis.x // axis.y * 0 + axis.z * 0 = 0
   const subsolarLat = Math.asin(Math.max(-1, Math.min(1, dot))) * RAD2DEG
 
-  // 近似公历日期（以 3月21日 为起点推算一年 365 天）
+  // 以四个教材节气日期为锚点做分段线性插值，保证点击节气与日期读数口径完全一致
   const approxDate = formatApproxDate(yearProgress)
 
-  // 判断是否处于二分二至附近（容差 ±0.015，约 ±5 天）
+  // 严格区分“精确命中节气锚点”（浮点误差级）与“节气前后过渡”，避免拖动一格出现日期与节气名矛盾
+  const EXACT_TERM_EPSILON = 1e-6
+  let exactTermId: SolarTermId | null = null
+  let isExactTerm = false
   let nearTermName: string | null = null
+  let termShortLabel = approxDate
   for (const t of SOLAR_TERMS) {
     const diff = Math.min(
       Math.abs(yearProgress - t.yearProgress),
       1 - Math.abs(yearProgress - t.yearProgress),
     )
-    if (diff < 0.016) {
-      nearTermName = `${t.name}（${t.dateLabel}）`
+    if (diff < EXACT_TERM_EPSILON) {
+      exactTermId = t.id
+      isExactTerm = true
+      nearTermName = `${t.name}（${t.anchorDate}）`
+      termShortLabel = `${t.name} · ${t.anchorDate}`
+      break
+    }
+    if (diff < 0.014) {
+      nearTermName = `${t.name}前后（${approxDate}）`
+      termShortLabel = `${t.name}前后 · ${approxDate}`
       break
     }
   }
@@ -162,7 +192,10 @@ export function getOrbitSnapshot(rawProgress: number): OrbitSnapshot {
     orbitUnitPos,
     subsolarLat,
     approxDate,
+    exactTermId,
+    isExactTerm,
     nearTermName,
+    termShortLabel,
     northSeason,
     southSeason,
     polarNote,
@@ -170,9 +203,28 @@ export function getOrbitSnapshot(rawProgress: number): OrbitSnapshot {
 }
 
 function formatApproxDate(yearProgress: number): string {
-  // 3月21日为平年第 80 天（0-based index = 79）
+  // 以四个教材节气锚点分段线性插值，解决全年 365 天均分导致夏至/秋分/冬至日期偏前 2~3 天的问题
+  const anchors = [
+    { p: 0, day: SOLAR_TERMS[0].anchorDayOfYear }, // 3月21日 (79)
+    { p: 0.25, day: SOLAR_TERMS[1].anchorDayOfYear }, // 6月22日 (172)
+    { p: 0.5, day: SOLAR_TERMS[2].anchorDayOfYear }, // 9月23日 (265)
+    { p: 0.75, day: SOLAR_TERMS[3].anchorDayOfYear }, // 12月22日 (355)
+    { p: 1, day: SOLAR_TERMS[0].anchorDayOfYear + 365 }, // 次年3月21日 (444)
+  ]
+
+  let segIdx = 0
+  for (let i = 0; i < 4; i++) {
+    if (yearProgress >= anchors[i].p && yearProgress <= anchors[i + 1].p) {
+      segIdx = i
+      break
+    }
+  }
+  const a = anchors[segIdx]
+  const b = anchors[segIdx + 1]
+  const t = (yearProgress - a.p) / (b.p - a.p)
+  let dayOfYear = Math.round(a.day + t * (b.day - a.day)) % 365
+
   const monthDays = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
-  let dayOfYear = Math.round(79 + yearProgress * 365) % 365
   for (let m = 0; m < 12; m++) {
     if (dayOfYear < monthDays[m]) {
       return `${m + 1}月${dayOfYear + 1}日`

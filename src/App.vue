@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, shallowRef, useTemplateRef } from 'vue'
+import { computed, shallowRef, useTemplateRef } from 'vue'
 import CampusMapStage from '@/components/CampusMapStage.vue'
 import EarthControls from '@/components/EarthControls.vue'
 import EarthStage from '@/components/EarthStage.vue'
@@ -7,9 +7,12 @@ import ExplanationCard from '@/components/ExplanationCard.vue'
 import MapControls from '@/components/MapControls.vue'
 import ScaleCompareStage from '@/components/ScaleCompareStage.vue'
 import TerrainContourSvg from '@/components/TerrainContourSvg.vue'
-import TerrainControls, { type TerrainDisplayMode } from '@/components/TerrainControls.vue'
+import TerrainControls from '@/components/TerrainControls.vue'
 import TerrainProfileStage from '@/components/TerrainProfileStage.vue'
 import TopNavigation from '@/components/TopNavigation.vue'
+import { useCampusMap } from '@/composables/useCampusMap'
+import { useEarthDemo } from '@/composables/useEarthDemo'
+import { useTerrainDemo } from '@/composables/useTerrainDemo'
 import { useViewportDisplay } from '@/composables/useViewportDisplay'
 import {
   THEMES,
@@ -18,54 +21,26 @@ import {
   type DemoViewId,
   type ThemeId,
 } from '@/config/demos'
-import {
-  DAY_NIGHT_CITIES,
-  TEXTBOOK_PLACES,
-  formatLat,
-  formatLon,
-  getEastWestHemisphere,
-  getLonDirectionLabel,
-  getNorthSouthHemisphere,
-  getPlaceDayNightStatus,
-  type GeoCoord,
-  type PlacePreset,
-} from '@/geo/coordinates'
-import {
-  CAMPUS_LANDMARKS,
-  CAMPUS_LEGEND,
-  SCALE_COMPARE_LEVELS,
-  getGeographicDirection,
-  getRealDistanceMeters,
-  type CampusLandmark,
-  type LegendCategoryId,
-  type ScaleLevelId,
-} from '@/geo/mapMath'
-import {
-  FIVE_ZONES,
-  getOrbitSnapshot,
-  type ClimateZoneId,
-  type SolarTermPreset,
-} from '@/geo/seasons'
-import {
-  FIVE_LANDFORMS,
-  MOUNTAIN_PARTS,
-  getRelativeHeight,
-  getTerrainElevation,
-  type LandformId,
-  type MountainPartId,
-  type TerrainPoint,
-} from '@/geo/terrain'
-import type {
-  EarthMode,
-  EarthSceneState,
-  HemisphereMode,
-  RevolutionViewMode,
-} from '@/three/EarthStageManager'
+import type { LandformId, MountainPartId } from '@/geo/terrain'
+import type { EarthMode, EarthSceneState } from '@/three/EarthStageManager'
+
+const EARTH_ONLY_MODES: ReadonlySet<DemoViewId> = new Set([
+  'globe-lines',
+  'hemispheres',
+  'grid-locator',
+  'rotation-day-night',
+  'revolution-seasons',
+  'five-zones',
+])
 
 const activeThemeId = shallowRef<ThemeId>('globe-grid')
 const activeViewId = shallowRef<DemoViewId>('globe-lines')
+/** 记录最近一次有效的 WebGL 视图模式，切到 2D 挂起态时不触发无意义的 3D 模式重切 */
+const lastWebGLMode = shallowRef<EarthMode>('globe-lines')
 /** 探索控制面板折叠态（宽屏收成右下角小胶囊，手机竖屏收起控件仅留单行要点条） */
 const controlsCollapsed = shallowRef(false)
+
+const earthStageRef = useTemplateRef<InstanceType<typeof EarthStage>>('earthStage')
 
 const {
   isNativeFullscreen,
@@ -78,91 +53,12 @@ const {
   exitImmersive,
 } = useViewportDisplay()
 
-const earthStageRef = useTemplateRef<InstanceType<typeof EarthStage>>('earthStage')
-
-const earthState = reactive<EarthSceneState>({
-  mode: 'globe-lines',
-  showAxis: true,
-  showGraticule: true,
-  showLatBands: false,
-  showContinentsOceans: true,
-  showMajorCountries: false,
-  hemisphereMode: 'north-south',
-  comparePrimeMeridian: false,
-  selectedCoord: {
-    lat: TEXTBOOK_PLACES[0].lat,
-    lon: TEXTBOOK_PLACES[0].lon,
-  },
-  selectedLabel: TEXTBOOK_PLACES[0].name,
-  utcHours: 14,
-  isPlaying: false,
-  showRotationArrows: true,
-  showCityComparison: true,
-  yearProgress: 0.25,
-  isOrbitPlaying: false,
-  revolutionView: 'overview',
-  selectedZoneId: null,
-  terrainShowContours: true,
-  terrainSliceElevation: null,
-  terrainHighlightId: null,
-})
-
-const mapState = reactive<{
-  rotationDeg: number
-  zoom: number
-  activeCategory: LegendCategoryId | null
-  measureMode: boolean
-  measureFromId: string
-  measureToId: string
-  measurePickStep: 'from' | 'to'
-  scaleLevelId: ScaleLevelId
-}>({
-  rotationDeg: 0,
-  zoom: 1,
-  activeCategory: null,
-  measureMode: true,
-  measureFromId: 'gate',
-  measureToId: 'library',
-  measurePickStep: 'to',
-  scaleLevelId: 'district',
-})
-
-const terrainState = reactive<{
-  displayMode: TerrainDisplayMode
-  showContours3D: boolean
-  sliceEnabled: boolean
-  sliceElevation: number
-  highlightPartId: MountainPartId | null
-  highlightLandformId: LandformId | null
-  comparePointsEnabled: boolean
-  pointA: TerrainPoint
-  pointB: TerrainPoint
-  pickStep: 'A' | 'B'
-  profileA: TerrainPoint
-  profileB: TerrainPoint
-}>({
-  displayMode: '3d',
-  showContours3D: true,
-  sliceEnabled: false,
-  sliceElevation: 300,
-  highlightPartId: 'peak',
-  highlightLandformId: 'plateau',
-  comparePointsEnabled: true,
-  pointA: { x: 0.34, z: -0.04 },
-  pointB: { x: -0.02, z: 0.44 },
-  pickStep: 'B',
-  profileA: { x: -0.9, z: -0.04 },
-  profileB: { x: 0.9, z: -0.04 },
-})
-
-const EARTH_ONLY_MODES: ReadonlySet<DemoViewId> = new Set([
-  'globe-lines',
-  'hemispheres',
-  'grid-locator',
-  'rotation-day-night',
-  'revolution-seasons',
-  'five-zones',
-])
+const earthDemo = useEarthDemo(() => earthStageRef.value)
+const { earth } = earthDemo
+const campusMap = useCampusMap()
+const { mapState } = campusMap
+const terrainDemo = useTerrainDemo()
+const { terrainState } = terrainDemo
 
 const activeViews = computed(() => getViewsByTheme(activeThemeId.value))
 const currentViewMeta = computed(() => getViewMeta(activeViewId.value))
@@ -171,6 +67,7 @@ const shortPageRef = computed(() => {
   const m = currentViewMeta.value.textbookRefs.match(/P\d+(?:—\d+)?/)
   return m ? `课本 ${m[0]}` : currentViewMeta.value.textbookRefs
 })
+
 const isEarthOnlyView = computed(() => EARTH_ONLY_MODES.has(activeViewId.value))
 const isMapView = computed(
   () => activeViewId.value === 'campus-map' || activeViewId.value === 'scale-compare',
@@ -182,306 +79,110 @@ const isTerrainView = computed(
     activeViewId.value === 'terrain-profile',
 )
 
-/** 是否需要挂载/激活单 WebGLRenderer 画布（地球 6 视图 + 地形 ⑨⑩ 的 3D 立体态） */
+/** 是否需要激活单 WebGLRenderer 画布（地球 6 视图 + 地形 ⑨⑩ 的 3D 立体态） */
 const isWebGLActive = computed(() => {
   if (isEarthOnlyView.value) return true
-  if (
+  return (
     (activeViewId.value === 'contour-parts' || activeViewId.value === 'hypsometric-landforms') &&
     terrainState.displayMode === '3d'
-  ) {
-    return true
-  }
-  return false
+  )
 })
 
-function syncTerrainToWebGL(): void {
-  if (activeViewId.value === 'contour-parts' && terrainState.displayMode === '3d') {
-    earthState.mode = 'terrain-mountain-3d'
-    earthState.terrainShowContours = terrainState.showContours3D
-    earthState.terrainSliceElevation = terrainState.sliceEnabled
-      ? terrainState.sliceElevation
-      : null
-    earthState.terrainHighlightId = terrainState.highlightPartId
-  } else if (
-    activeViewId.value === 'hypsometric-landforms' &&
-    terrainState.displayMode === '3d'
-  ) {
-    earthState.mode = 'terrain-landforms-3d'
-    earthState.terrainShowContours = true
-    earthState.terrainSliceElevation = null
-    earthState.terrainHighlightId = terrainState.highlightLandformId
+/**
+ * 统一派生给单 WebGLRenderer（EarthStage）与 EarthControls 的场景状态：
+ * 由当前视图、地球业务状态和地形业务状态自动计算，彻底消除手动同步函数遗漏风险。
+ */
+const webglSceneState = computed<EarthSceneState>(() => {
+  let mode: EarthMode = lastWebGLMode.value
+  if (isEarthOnlyView.value) {
+    mode = activeViewId.value as EarthMode
+  } else if (activeViewId.value === 'contour-parts' && terrainState.displayMode === '3d') {
+    mode = 'terrain-mountain-3d'
+  } else if (activeViewId.value === 'hypsometric-landforms' && terrainState.displayMode === '3d') {
+    mode = 'terrain-landforms-3d'
   }
-}
+
+  const isMountain3D = mode === 'terrain-mountain-3d'
+  const isLandforms3D = mode === 'terrain-landforms-3d'
+
+  return {
+    mode,
+    showAxis: earth.showAxis,
+    showGraticule: earth.showGraticule,
+    showLatBands: earth.showLatBands,
+    showContinentsOceans: earth.showContinentsOceans,
+    showMajorCountries: earth.showMajorCountries,
+    hemisphereMode: earth.hemisphereMode,
+    comparePrimeMeridian: earth.comparePrimeMeridian,
+    selectedCoord: { lat: earth.selectedCoord.lat, lon: earth.selectedCoord.lon },
+    selectedLabel: earth.selectedLabel,
+    utcHours: earth.utcHours,
+    isPlaying: earth.isPlaying,
+    showRotationArrows: earth.showRotationArrows,
+    showCityComparison: earth.showCityComparison,
+    yearProgress: earth.yearProgress,
+    isOrbitPlaying: earth.isOrbitPlaying,
+    revolutionView: earth.revolutionView,
+    selectedZoneId: earth.selectedZoneId,
+    terrainShowContours: isLandforms3D ? true : terrainState.showContours3D,
+    terrainSliceElevation:
+      isMountain3D && terrainState.sliceEnabled ? terrainState.sliceElevation : null,
+    terrainHighlightId: isMountain3D
+      ? terrainState.highlightPartId
+      : isLandforms3D
+        ? terrainState.highlightLandformId
+        : null,
+    terrainPointA:
+      isMountain3D && terrainState.comparePointsEnabled
+        ? { x: terrainState.pointA.x, z: terrainState.pointA.z }
+        : null,
+    terrainPointB:
+      isMountain3D && terrainState.comparePointsEnabled
+        ? { x: terrainState.pointB.x, z: terrainState.pointB.z }
+        : null,
+    terrainPickedPoint: isMountain3D
+      ? terrainState.comparePointsEnabled
+        ? null
+        : terrainState.pickedPoint
+          ? { x: terrainState.pickedPoint.x, z: terrainState.pickedPoint.z }
+          : null
+      : isLandforms3D && terrainState.pickedPoint
+        ? { x: terrainState.pickedPoint.x, z: terrainState.pickedPoint.z }
+        : null,
+  }
+})
 
 /** 底部默认单行展示的精炼实时洞察 */
 const liveNote = computed(() => {
-  if (isEarthOnlyView.value) {
-    switch (earthState.mode) {
-      case 'globe-lines':
-        if (earthState.showLatBands) {
-          return '已叠加低（0°–30°）、中（30°–60°）、高（60°–90°）纬度带。'
-        }
-        return '拖动旋转地球：橙线 0° 赤道，黄线 0° 本初子午线。'
-
-      case 'hemispheres':
-        if (earthState.hemisphereMode === 'north-south') {
-          return '赤道以北为北半球（橙），以南为南半球（蓝）。'
-        }
-        return earthState.comparePrimeMeridian
-          ? '红线 0°/180° 切过欧非陆地；黄线 20°W/160°E 主要经海洋。'
-          : '东半球（绿）20°W 向东至 160°E；西半球（紫）160°E 向东至 20°W。'
-
-      case 'grid-locator': {
-        const { lat, lon } = earthState.selectedCoord
-        const prefix = earthState.selectedLabel ? `${earthState.selectedLabel} · ` : ''
-        const ns = getNorthSouthHemisphere(lat)
-        const ew = getEastWestHemisphere(lon)
-        const lonDir = getLonDirectionLabel(lon)
-        const crossTip =
-          (lonDir === '西经' && ew === '东半球') || (lonDir === '东经' && ew === '西半球')
-            ? `（虽为${lonDir}但在${ew}）`
-            : ''
-        return `${prefix}${formatLat(lat)}，${formatLon(lon)} · ${ns}、${ew}${crossTip}`
-      }
-
-      case 'rotation-day-night': {
-        const bj = getPlaceDayNightStatus(
-          DAY_NIGHT_CITIES.beijing.lat,
-          DAY_NIGHT_CITIES.beijing.lon,
-          earthState.utcHours,
-        )
-        const ny = getPlaceDayNightStatus(
-          DAY_NIGHT_CITIES.newyork.lat,
-          DAY_NIGHT_CITIES.newyork.lon,
-          earthState.utcHours,
-        )
-        return `北京 ${bj.formattedTime} ${bj.isDay ? '白昼' : '黑夜'} ｜ 纽约 ${ny.formattedTime} ${ny.isDay ? '白昼' : '黑夜'}`
-      }
-
-      case 'revolution-seasons': {
-        const snap = getOrbitSnapshot(earthState.yearProgress)
-        const termPrefix = snap.nearTermName ? snap.nearTermName.split('（')[0] : `约 ${snap.approxDate}`
-        return `${termPrefix} · 直射 ${formatLat(snap.subsolarLat, 1)} · 北${snap.northSeason}南${snap.southSeason}`
-      }
-
-      case 'five-zones': {
-        const zone = FIVE_ZONES.find((z) => z.id === earthState.selectedZoneId)
-        if (!zone) {
-          return '轻点地球或下方标签，可单独高亮热带、温带或寒带。'
-        }
-        return `${zone.name}（${zone.rangeLabel}）：${zone.climateFeature}。`
-      }
-    }
-  }
-
-  if (activeViewId.value === 'campus-map') {
-    if (mapState.activeCategory) {
-      const legend = CAMPUS_LEGEND.find((l) => l.id === mapState.activeCategory)
-      if (legend) return `已高亮【${legend.label}】：${legend.description}`
-    }
-    if (mapState.measureMode) {
-      const from = CAMPUS_LANDMARKS.find((l) => l.id === mapState.measureFromId) ?? CAMPUS_LANDMARKS[12]
-      const to = CAMPUS_LANDMARKS.find((l) => l.id === mapState.measureToId) ?? CAMPUS_LANDMARKS[2]
-      const dir = getGeographicDirection(from.center, to.center)
-      const dist = Math.round(getRealDistanceMeters(from.center, to.center))
-      return `${to.name}在${from.name}${dir}方 · 约 ${dist}m`
-    }
-    return '旋转地图观察指向标，缩放看比例尺联动，点图上建筑高亮图例。'
-  }
-
-  if (activeViewId.value === 'scale-compare') {
-    const lvl =
-      SCALE_COMPARE_LEVELS.find((l) => l.id === mapState.scaleLevelId) ?? SCALE_COMPARE_LEVELS[0]
-    return `${lvl.title}（${lvl.scaleRankText}）：${lvl.useCaseTip}`
-  }
-
-  if (activeViewId.value === 'contour-parts') {
-    if (terrainState.sliceEnabled) {
-      return `水平切面 ${terrainState.sliceElevation}m：亮黄交线即该海拔等高线（东侧陡崖最密）。`
-    }
-    const part = MOUNTAIN_PARTS.find((p) => p.id === terrainState.highlightPartId)
-    if (part) {
-      const h = Math.round(getTerrainElevation('mountain-parts', part.point.x, part.point.z))
-      return `${part.name}（约 ${h}m）：${part.rule}。`
-    }
-    const hA = Math.round(getTerrainElevation('mountain-parts', terrainState.pointA.x, terrainState.pointA.z))
-    const hB = Math.round(getTerrainElevation('mountain-parts', terrainState.pointB.x, terrainState.pointB.z))
-    return `甲乙相对高度约 ${Math.round(getRelativeHeight(hA, hB))}m（以海平面 0m 为海拔基准）。`
-  }
-
-  if (activeViewId.value === 'hypsometric-landforms') {
-    const lf = FIVE_LANDFORMS.find((l) => l.id === terrainState.highlightLandformId)
-    if (lf) {
-      const h = Math.round(getTerrainElevation('five-landforms', lf.point.x, lf.point.z))
-      return `${lf.name}（约 ${h}m）：${lf.rule}。`
-    }
-    return '切换 3D 与分层设色平面图，对照高度表判读五种陆地地形。'
-  }
-
-  if (activeViewId.value === 'terrain-profile') {
-    return '拖拽红点 A / 蓝点 B 移动剖切线，观察红虚线投射出的地形剖面。'
-  }
-
+  if (isEarthOnlyView.value) return earthDemo.getLiveNote(activeViewId.value)
+  if (isMapView.value) return campusMap.getLiveNote(activeViewId.value)
+  if (isTerrainView.value) return terrainDemo.getLiveNote(activeViewId.value)
   return ''
 })
 
-/** 展开“详解”时显示的当前高亮项精准判读，避免在控件区重复堆信息卡片 */
+/** 展开“详解”时显示的当前高亮项精准判读 */
 const extraDetail = computed(() => {
-  if (activeViewId.value === 'five-zones' && earthState.selectedZoneId) {
-    const zone = FIVE_ZONES.find((z) => z.id === earthState.selectedZoneId)
-    if (zone) {
-      return `${zone.name}（${zone.rangeLabel}）｜光照：${zone.sunlightFeature}；冷热：${zone.climateFeature}。`
-    }
-  }
-  if (activeViewId.value === 'contour-parts' && terrainState.highlightPartId) {
-    const part = MOUNTAIN_PARTS.find((p) => p.id === terrainState.highlightPartId)
-    if (part) return `${part.name}判读：${part.detail}`
-  }
-  if (activeViewId.value === 'hypsometric-landforms' && terrainState.highlightLandformId) {
-    const lf = FIVE_LANDFORMS.find((l) => l.id === terrainState.highlightLandformId)
-    if (lf) return `${lf.name}特征：${lf.detail}`
-  }
+  if (isEarthOnlyView.value) return earthDemo.getExtraDetail(activeViewId.value)
+  if (isTerrainView.value) return terrainDemo.getExtraDetail(activeViewId.value)
   return ''
 })
 
 function handleSelectTheme(themeId: ThemeId): void {
   activeThemeId.value = themeId
   const targetTheme = THEMES.find((t) => t.id === themeId)
-  if (!targetTheme) return
-  handleSelectView(targetTheme.defaultViewId)
+  if (targetTheme) handleSelectView(targetTheme.defaultViewId)
 }
 
 function handleSelectView(viewId: DemoViewId): void {
   activeViewId.value = viewId
-  if (viewId !== 'rotation-day-night') {
-    earthState.isPlaying = false
-  }
-  if (viewId !== 'revolution-seasons') {
-    earthState.isOrbitPlaying = false
-  }
+  terrainDemo.clearPickedPoint()
+  earthDemo.pauseAnimationsOnViewChange(viewId)
   if (EARTH_ONLY_MODES.has(viewId)) {
-    earthState.mode = viewId as EarthMode
-  } else {
-    syncTerrainToWebGL()
-  }
-}
-
-function handleSetHemisphereMode(mode: HemisphereMode): void {
-  earthState.hemisphereMode = mode
-  if (mode === 'east-west') {
-    earthStageRef.value?.focusOnLatLon(15, -20, 3.15)
-  } else {
-    earthStageRef.value?.focusOnLatLon(15, 25, 3.15)
-  }
-}
-
-function handlePickCoord(coord: GeoCoord): void {
-  earthState.selectedCoord = coord
-  earthState.selectedLabel = null
-}
-
-function handleSelectPlace(place: PlacePreset): void {
-  earthState.selectedCoord = { lat: place.lat, lon: place.lon }
-  earthState.selectedLabel = place.name
-  earthStageRef.value?.focusOnLatLon(place.lat, place.lon, 2.85)
-}
-
-function handleSetUtcHours(hours: number): void {
-  earthState.isPlaying = false
-  earthState.utcHours = ((hours % 24) + 24) % 24
-}
-
-function handleSyncUtc(utcHours: number): void {
-  earthState.utcHours = ((utcHours % 24) + 24) % 24
-}
-
-function handleSetYearProgress(progress: number): void {
-  earthState.isOrbitPlaying = false
-  earthState.yearProgress = ((progress % 1) + 1) % 1
-}
-
-function handleSyncYearProgress(progress: number): void {
-  earthState.yearProgress = ((progress % 1) + 1) % 1
-}
-
-function handleSelectSolarTerm(term: SolarTermPreset): void {
-  earthState.isOrbitPlaying = false
-  earthState.yearProgress = term.yearProgress
-}
-
-function handleSetRevolutionView(view: RevolutionViewMode): void {
-  earthState.revolutionView = view
-}
-
-function handleSelectZone(zoneId: ClimateZoneId | null): void {
-  earthState.selectedZoneId = zoneId
-  if (zoneId) {
-    const zone = FIVE_ZONES.find((z) => z.id === zoneId)
-    if (zone) {
-      const midLat = (zone.latMin + zone.latMax) / 2
-      earthStageRef.value?.focusOnLatLon(midLat, 95, 3.2)
-    }
-  }
-}
-
-function handlePickCampusLandmark(landmark: CampusLandmark): void {
-  if (mapState.measureMode) {
-    if (mapState.measurePickStep === 'from') {
-      mapState.measureFromId = landmark.id
-      mapState.measurePickStep = 'to'
-    } else if (landmark.id !== mapState.measureFromId) {
-      mapState.measureToId = landmark.id
-      mapState.measurePickStep = 'from'
-    }
-  } else {
-    mapState.activeCategory =
-      mapState.activeCategory === landmark.category ? null : landmark.category
-  }
-}
-
-function handleResetCampusMap(): void {
-  mapState.rotationDeg = 0
-  mapState.zoom = 1
-  mapState.activeCategory = null
-}
-
-function handleSetTerrainDisplayMode(mode: TerrainDisplayMode): void {
-  terrainState.displayMode = mode
-  syncTerrainToWebGL()
-}
-
-function handleToggleTerrainContours(): void {
-  terrainState.showContours3D = !terrainState.showContours3D
-  syncTerrainToWebGL()
-}
-
-function handleToggleTerrainSlice(): void {
-  terrainState.sliceEnabled = !terrainState.sliceEnabled
-  syncTerrainToWebGL()
-}
-
-function handleSetTerrainSliceElevation(elev: number): void {
-  terrainState.sliceElevation = elev
-  syncTerrainToWebGL()
-}
-
-function handleSelectMountainPart(id: MountainPartId | null): void {
-  terrainState.highlightPartId = id
-  syncTerrainToWebGL()
-}
-
-function handleSelectLandform(id: LandformId | null): void {
-  terrainState.highlightLandformId = id
-  syncTerrainToWebGL()
-}
-
-function handlePickContourPoint(pt: TerrainPoint): void {
-  if (terrainState.pickStep === 'A') {
-    terrainState.pointA = pt
-    terrainState.pickStep = 'B'
-  } else {
-    terrainState.pointB = pt
-    terrainState.pickStep = 'A'
+    lastWebGLMode.value = viewId as EarthMode
+  } else if (viewId === 'contour-parts') {
+    lastWebGLMode.value = 'terrain-mountain-3d'
+  } else if (viewId === 'hypsometric-landforms') {
+    lastWebGLMode.value = 'terrain-landforms-3d'
   }
 }
 </script>
@@ -534,13 +235,15 @@ function handlePickContourPoint(pt: TerrainPoint): void {
         <EarthStage
           v-show="isWebGLActive"
           ref="earthStage"
-          :state="earthState"
+          :state="webglSceneState"
           :active="isWebGLActive"
-          @pick-coord="handlePickCoord"
-          @pick-zone="handleSelectZone"
-          @sync-utc="handleSyncUtc"
-          @sync-year-progress="handleSyncYearProgress"
-          @set-revolution-view="handleSetRevolutionView"
+          @pick-coord="earthDemo.pickCoord"
+          @pick-zone="earthDemo.selectZone"
+          @pick-terrain-feature="(fid) => terrainDemo.pickFeature3D(activeViewId, fid)"
+          @pick-terrain-point="(pt) => terrainDemo.pickPoint3D(activeViewId, pt)"
+          @sync-utc="earthDemo.syncUtc"
+          @sync-year-progress="earthDemo.syncYearProgress"
+          @set-revolution-view="earthDemo.setRevolutionView"
         />
 
         <!-- 主题 3：2D SVG 地图视图 -->
@@ -554,8 +257,8 @@ function handlePickContourPoint(pt: TerrainPoint): void {
           :measure-to-id="mapState.measureToId"
           @update-zoom="(z) => (mapState.zoom = z)"
           @select-category="(c) => (mapState.activeCategory = c)"
-          @pick-landmark="handlePickCampusLandmark"
-          @reset-all="handleResetCampusMap"
+          @pick-landmark="campusMap.pickLandmark"
+          @reset-all="campusMap.resetAll"
         />
 
         <ScaleCompareStage
@@ -572,27 +275,22 @@ function handlePickContourPoint(pt: TerrainPoint): void {
           :point-a="terrainState.comparePointsEnabled ? terrainState.pointA : null"
           :point-b="terrainState.comparePointsEnabled ? terrainState.pointB : null"
           :enable-point-pick="terrainState.comparePointsEnabled"
-          @select-feature="(id) => handleSelectMountainPart(id as MountainPartId)"
-          @pick-point="handlePickContourPoint"
+          @select-feature="(id) => terrainDemo.selectMountainPart(id as MountainPartId)"
+          @pick-point="terrainDemo.pickContourPoint"
         />
 
         <TerrainContourSvg
           v-else-if="activeViewId === 'hypsometric-landforms' && terrainState.displayMode === '2d'"
           model-id="five-landforms"
           :highlight-id="terrainState.highlightLandformId"
-          @select-feature="(id) => handleSelectLandform(id as LandformId)"
+          @select-feature="(id) => terrainDemo.selectLandform(id as LandformId)"
         />
 
         <TerrainProfileStage
           v-else-if="activeViewId === 'terrain-profile'"
           :point-a="terrainState.profileA"
           :point-b="terrainState.profileB"
-          @update-endpoints="
-            (a, b) => {
-              terrainState.profileA = a
-              terrainState.profileB = b
-            }
-          "
+          @update-endpoints="terrainDemo.setProfileEndpoints"
         />
       </main>
 
@@ -626,23 +324,23 @@ function handlePickContourPoint(pt: TerrainPoint): void {
         <div v-show="!controlsCollapsed" class="dock-controls-slot">
           <EarthControls
             v-if="isEarthOnlyView"
-            :state="earthState"
-            @toggle-axis="earthState.showAxis = !earthState.showAxis"
-            @toggle-graticule="earthState.showGraticule = !earthState.showGraticule"
-            @toggle-lat-bands="earthState.showLatBands = !earthState.showLatBands"
-            @toggle-continents-oceans="earthState.showContinentsOceans = !earthState.showContinentsOceans"
-            @toggle-major-countries="earthState.showMajorCountries = !earthState.showMajorCountries"
-            @set-hemisphere-mode="handleSetHemisphereMode"
-            @toggle-compare-prime="earthState.comparePrimeMeridian = !earthState.comparePrimeMeridian"
-            @select-place="handleSelectPlace"
-            @set-utc-hours="handleSetUtcHours"
-            @toggle-play="earthState.isPlaying = !earthState.isPlaying"
-            @toggle-rotation-arrows="earthState.showRotationArrows = !earthState.showRotationArrows"
-            @toggle-city-comparison="earthState.showCityComparison = !earthState.showCityComparison"
-            @set-year-progress="handleSetYearProgress"
-            @select-solar-term="handleSelectSolarTerm"
-            @toggle-orbit-play="earthState.isOrbitPlaying = !earthState.isOrbitPlaying"
-            @select-zone="handleSelectZone"
+            :state="webglSceneState"
+            @toggle-axis="earth.showAxis = !earth.showAxis"
+            @toggle-graticule="earth.showGraticule = !earth.showGraticule"
+            @toggle-lat-bands="earth.showLatBands = !earth.showLatBands"
+            @toggle-continents-oceans="earth.showContinentsOceans = !earth.showContinentsOceans"
+            @toggle-major-countries="earth.showMajorCountries = !earth.showMajorCountries"
+            @set-hemisphere-mode="earthDemo.setHemisphereMode"
+            @toggle-compare-prime="earth.comparePrimeMeridian = !earth.comparePrimeMeridian"
+            @select-place="earthDemo.selectPlace"
+            @set-utc-hours="earthDemo.setUtcHours"
+            @toggle-play="earth.isPlaying = !earth.isPlaying"
+            @toggle-rotation-arrows="earth.showRotationArrows = !earth.showRotationArrows"
+            @toggle-city-comparison="earth.showCityComparison = !earth.showCityComparison"
+            @set-year-progress="earthDemo.setYearProgress"
+            @select-solar-term="earthDemo.selectSolarTerm"
+            @toggle-orbit-play="earth.isOrbitPlaying = !earth.isOrbitPlaying"
+            @select-zone="earthDemo.selectZone"
           />
 
           <MapControls
@@ -657,13 +355,7 @@ function handlePickContourPoint(pt: TerrainPoint): void {
             @set-rotation="(d) => (mapState.rotationDeg = d)"
             @select-category="(c) => (mapState.activeCategory = c)"
             @toggle-measure-mode="mapState.measureMode = !mapState.measureMode"
-            @set-measure-pair="
-              (f, t) => {
-                mapState.measureFromId = f
-                mapState.measureToId = t
-                mapState.measurePickStep = 'to'
-              }
-            "
+            @set-measure-pair="campusMap.setMeasurePair"
             @select-scale-level="(id) => (mapState.scaleLevelId = id)"
           />
 
@@ -677,19 +369,14 @@ function handlePickContourPoint(pt: TerrainPoint): void {
             :highlight-part-id="terrainState.highlightPartId"
             :highlight-landform-id="terrainState.highlightLandformId"
             :compare-points-enabled="terrainState.comparePointsEnabled"
-            @set-display-mode="handleSetTerrainDisplayMode"
-            @toggle-contours="handleToggleTerrainContours"
-            @toggle-slice="handleToggleTerrainSlice"
-            @set-slice-elevation="handleSetTerrainSliceElevation"
-            @select-part="handleSelectMountainPart"
-            @select-landform="handleSelectLandform"
+            @set-display-mode="(m) => (terrainState.displayMode = m)"
+            @toggle-contours="terrainState.showContours3D = !terrainState.showContours3D"
+            @toggle-slice="terrainState.sliceEnabled = !terrainState.sliceEnabled"
+            @set-slice-elevation="(e) => (terrainState.sliceElevation = e)"
+            @select-part="terrainDemo.selectMountainPart"
+            @select-landform="terrainDemo.selectLandform"
             @toggle-compare-points="terrainState.comparePointsEnabled = !terrainState.comparePointsEnabled"
-            @select-profile-preset="
-              (a, b) => {
-                terrainState.profileA = a
-                terrainState.profileB = b
-              }
-            "
+            @select-profile-preset="terrainDemo.setProfileEndpoints"
           />
         </div>
 
@@ -776,14 +463,17 @@ function handlePickContourPoint(pt: TerrainPoint): void {
 .stage-pane {
   position: relative;
   flex: 1;
-  min-height: 240px;
+  min-height: 180px;
   min-width: 0;
 }
 
-/* 手机竖屏：圆角上拉托盘风格，画布做绝对主角 */
+/* 手机竖屏：圆角上拉托盘风格，整体限高并采用纵向 flex 分配控件区与详解抽屉，防止小屏展开详解被裁切 */
 .dock-pane {
   flex-shrink: 0;
   z-index: 12;
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100% - 170px);
   background: var(--bg-panel);
   border-top: 1px solid var(--border-strong);
   border-radius: var(--radius-lg) var(--radius-lg) 0 0;
@@ -793,6 +483,7 @@ function handlePickContourPoint(pt: TerrainPoint): void {
 }
 
 .dock-handle-bar {
+  flex-shrink: 0;
   width: 100%;
   padding: 6px 14px 2px;
   border: 0;
@@ -816,7 +507,9 @@ function handlePickContourPoint(pt: TerrainPoint): void {
 }
 
 .dock-controls-slot {
-  max-height: 36vh;
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 34dvh;
   overflow-y: auto;
   overscroll-behavior: contain;
 }

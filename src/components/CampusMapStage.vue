@@ -71,12 +71,14 @@ const measureSummary = computed(() => {
     toLandmark.value.center,
     rotationDeg,
   )
+  const isSamePoint = geoDir === '同一点'
   return {
     meters: Math.round(meters),
     cm: cm.toFixed(1),
     geoDir,
     screenDir,
-    directionMismatch: geoDir !== screenDir,
+    isSamePoint,
+    directionMismatch: !isSamePoint && geoDir !== screenDir,
   }
 })
 
@@ -89,8 +91,9 @@ const compassRotateStyle = computed(() => ({
   transform: `rotate(${rotationDeg}deg)`,
 }))
 
-/** 指针手势状态（单指平移 + 双指缩放，不含双指旋转，避免冲突） */
+/** 指针手势状态（单指超过阈值才捕获并平移 + 双指缩放，避免劫持工具按钮与地标点击） */
 const activePointers = new Map<number, { x: number; y: number }>()
+const capturedPointers = new Set<number>()
 let gestureStartPanX = 0
 let gestureStartPanY = 0
 let gestureStartCenter = { x: 0, y: 0 }
@@ -102,17 +105,64 @@ function clampZoom(v: number): number {
   return Math.max(0.6, Math.min(3.2, Math.round(v * 100) / 100))
 }
 
+function capturePointerSafe(el: HTMLElement, pointerId: number): void {
+  if (capturedPointers.has(pointerId)) return
+  try {
+    el.setPointerCapture?.(pointerId)
+    capturedPointers.add(pointerId)
+  } catch {
+    // 忽略指针已结束或浏览器不支持的场景
+  }
+}
+
+function releasePointerSafe(el: HTMLElement | null, pointerId: number): void {
+  if (!capturedPointers.has(pointerId)) return
+  capturedPointers.delete(pointerId)
+  try {
+    el?.releasePointerCapture?.(pointerId)
+  } catch {
+    // 忽略已自动释放的情况
+  }
+}
+
+/** 统一清理单个或全部手势状态（覆盖容器外松开鼠标、失焦与捕获丢失，杜绝无按键残留拖动） */
+function cancelGesture(pointerId?: number): void {
+  const el = viewportRef.value
+  if (pointerId === undefined) {
+    for (const pid of [...capturedPointers]) {
+      releasePointerSafe(el, pid)
+    }
+    activePointers.clear()
+    return
+  }
+  releasePointerSafe(el, pointerId)
+  activePointers.delete(pointerId)
+  if (activePointers.size === 1) {
+    const [remaining] = activePointers.values()
+    gestureStartCenter = { x: remaining.x, y: remaining.y }
+    gestureStartPanX = panX.value
+    gestureStartPanY = panY.value
+  }
+}
+
 function handlePointerDown(e: PointerEvent): void {
+  // 工具栏按钮和界面控件不参与地图拖动手势，保证点击直接命中按钮
+  const target = e.target as HTMLElement | null
+  if (target?.closest('.map-tools, button')) return
+
   const el = e.currentTarget as HTMLElement
-  el.setPointerCapture?.(e.pointerId)
   activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
-  movedSignificantly = false
 
   if (activePointers.size === 1) {
+    movedSignificantly = false
     gestureStartPanX = panX.value
     gestureStartPanY = panY.value
     gestureStartCenter = { x: e.clientX, y: e.clientY }
   } else if (activePointers.size === 2) {
+    movedSignificantly = true
+    for (const pid of activePointers.keys()) {
+      capturePointerSafe(el, pid)
+    }
     const pts = [...activePointers.values()]
     gestureStartPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y)
     gestureStartZoom = zoom
@@ -127,12 +177,23 @@ function handlePointerDown(e: PointerEvent): void {
 
 function handlePointerMove(e: PointerEvent): void {
   if (!activePointers.has(e.pointerId)) return
+  // 鼠标按键已在容器外松开时（buttons === 0），立即清理残留手势，防止悬停误拖动
+  if (e.pointerType === 'mouse' && e.buttons === 0) {
+    cancelGesture(e.pointerId)
+    return
+  }
+
+  const el = e.currentTarget as HTMLElement
   activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
 
   if (activePointers.size === 1) {
     const dx = e.clientX - gestureStartCenter.x
     const dy = e.clientY - gestureStartCenter.y
-    if (Math.hypot(dx, dy) > 5) movedSignificantly = true
+    if (!movedSignificantly) {
+      if (Math.hypot(dx, dy) <= 5) return
+      movedSignificantly = true
+      capturePointerSafe(el, e.pointerId)
+    }
     panX.value = Math.max(-240, Math.min(240, gestureStartPanX + dx))
     panY.value = Math.max(-240, Math.min(240, gestureStartPanY + dy))
   } else if (activePointers.size === 2) {
@@ -150,13 +211,24 @@ function handlePointerMove(e: PointerEvent): void {
 }
 
 function handlePointerUp(e: PointerEvent): void {
-  activePointers.delete(e.pointerId)
-  if (activePointers.size === 1) {
-    const [remaining] = activePointers.values()
-    gestureStartCenter = { x: remaining.x, y: remaining.y }
-    gestureStartPanX = panX.value
-    gestureStartPanY = panY.value
+  cancelGesture(e.pointerId)
+}
+
+function handleLostPointerCapture(e: PointerEvent): void {
+  // 手机触摸 SVG 子元素后由地图容器接管捕获时，子元素的 lostpointercapture 会冒泡到容器；
+  // 仅当容器自身失去指针捕获时才清理手势，避免触摸拖动刚启动就被误取消
+  if (e.target !== e.currentTarget) return
+  cancelGesture(e.pointerId)
+}
+
+function handleWindowPointerEnd(e: PointerEvent): void {
+  if (activePointers.has(e.pointerId)) {
+    cancelGesture(e.pointerId)
   }
+}
+
+function handleWindowBlur(): void {
+  cancelGesture()
 }
 
 function handleWheel(e: WheelEvent): void {
@@ -193,10 +265,17 @@ onMounted(() => {
   sync()
   resizeObserver = new ResizeObserver(sync)
   resizeObserver.observe(el)
+  window.addEventListener('pointerup', handleWindowPointerEnd)
+  window.addEventListener('pointercancel', handleWindowPointerEnd)
+  window.addEventListener('blur', handleWindowBlur)
 })
 
 onUnmounted(() => {
   resizeObserver?.disconnect()
+  window.removeEventListener('pointerup', handleWindowPointerEnd)
+  window.removeEventListener('pointercancel', handleWindowPointerEnd)
+  window.removeEventListener('blur', handleWindowBlur)
+  cancelGesture()
 })
 
 function isLandmarkDimmed(category: LegendCategoryId): boolean {
@@ -246,6 +325,7 @@ function landmarkStroke(category: LegendCategoryId): string {
     @pointermove="handlePointerMove"
     @pointerup="handlePointerUp"
     @pointercancel="handlePointerUp"
+    @lostpointercapture="handleLostPointerCapture"
     @wheel="handleWheel"
   >
     <!-- 可平移/缩放/旋转的校园平面 SVG -->
@@ -401,7 +481,10 @@ function landmarkStroke(category: LegendCategoryId): string {
 
     <!-- 右下角（开启量算时）：两点方位与距离实时卡 -->
     <div v-if="measureMode" class="measure-badge">
-      <div class="measure-title">
+      <div v-if="measureSummary.isSamePoint" class="measure-title">
+        {{ fromLandmark.name }}（请点选另一地标）
+      </div>
+      <div v-else class="measure-title">
         {{ toLandmark.name }} 在 {{ fromLandmark.name }} 的
         <strong>{{ measureSummary.geoDir }}</strong>（按指向标）
       </div>

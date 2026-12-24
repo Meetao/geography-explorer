@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
   CAMPUS_LANDMARKS,
+  CAMPUS_SIZE,
   SCALE_COMPARE_LEVELS,
   computeScaleBar,
   getGeographicDirection,
+  getMapDistanceCm,
   getRealDistanceMeters,
   getScreenVisualDirection,
 } from './mapMath'
@@ -45,8 +47,45 @@ describe('地图阅读：指向标、比例尺与同图幅对比 Golden Cases', 
     expect(scales[1].denominator).toBeGreaterThan(scales[2].denominator)
   })
 
-  it('校园两点实地直线距离计算精确', () => {
+  it('校园两点实地直线距离计算精确，且重合点返回“同一点”不误判正南', () => {
     const d = getRealDistanceMeters({ x: 0, y: 0 }, { x: 60, y: 80 })
     expect(d).toBeCloseTo(100, 6)
+
+    const canteen = CAMPUS_LANDMARKS.find((l) => l.id === 'canteen')!
+    expect(getGeographicDirection(canteen.center, canteen.center)).toBe('同一点')
+    expect(getScreenVisualDirection(canteen.center, canteen.center, 0)).toBe('同一点')
+    expect(getScreenVisualDirection(canteen.center, canteen.center, 135)).toBe('同一点')
+  })
+
+  it('数字比例尺与图上距离严格同源，按课本公式反向换算实地距离与页面显示一致', () => {
+    const gate = CAMPUS_LANDMARKS.find((l) => l.id === 'gate')!
+    const library = CAMPUS_LANDMARKS.find((l) => l.id === 'library')!
+    const stadium = CAMPUS_LANDMARKS.find((l) => l.id === 'stadium')!
+    const pairs = [
+      [gate, library],
+      [gate, stadium],
+    ] as const
+
+    // 覆盖 320×844 手机视口下 1.0× ~ 3.2× 多档缩放（含审查复现的 3.2× 场景）
+    const basePxPerMeter = Math.min((320 * 0.84) / CAMPUS_SIZE.width, (844 * 0.84) / CAMPUS_SIZE.height)
+    for (const zoom of [1.0, 1.5, 2.2, 3.2]) {
+      const mpp = 1 / (basePxPerMeter * zoom)
+      const scale = computeScaleBar(mpp, 84)
+      for (const [a, b] of pairs) {
+        const realMeters = getRealDistanceMeters(a.center, b.center)
+        const cm = getMapDistanceCm(a.center, b.center, mpp)
+        // 未舍入图上距离 × 展示比例尺分母 ÷ 100 应与实地距离几乎完全一致（分母整数取整误差 < 0.2m）
+        const exactBackCalc = (cm * scale.denominator) / 100
+        expect(Math.abs(exactBackCalc - realMeters)).toBeLessThan(0.2)
+
+        // 学生拿界面保留 1 位小数的图上距离套公式验算，误差不超过 0.05cm 展示舍入上限
+        const displayedCm = Number(cm.toFixed(1))
+        const studentBackCalc = (displayedCm * scale.denominator) / 100
+        const maxDisplayRoundTolerance = (0.05 * scale.denominator) / 100 + 0.5
+        expect(Math.abs(studentBackCalc - Math.round(realMeters))).toBeLessThanOrEqual(
+          maxDisplayRoundTolerance,
+        )
+      }
+    }
   })
 })

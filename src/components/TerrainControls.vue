@@ -1,7 +1,10 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import {
   FIVE_LANDFORMS,
   MOUNTAIN_PARTS,
+  MOUNTAIN_SLICE_MAX,
+  getTerrainElevationRange,
   type LandformId,
   type MountainPartId,
   type TerrainPoint,
@@ -46,6 +49,9 @@ const PROFILE_PRESETS: readonly { label: string; a: TerrainPoint; b: TerrainPoin
   { label: '斜切 · 山脊与山谷', a: { x: -0.85, z: -0.6 }, b: { x: 0.55, z: 0.72 } },
 ]
 
+const mountainMaxElev = Math.round(getTerrainElevationRange('mountain-parts', 64).max)
+const isSliceAbovePeak = computed(() => sliceElevation > mountainMaxElev)
+
 function handleSliceInput(e: Event): void {
   const target = e.target as HTMLInputElement
   emit('setSliceElevation', Number(target.value))
@@ -75,7 +81,7 @@ function handleSliceInput(e: Event): void {
         </button>
       </div>
 
-      <div class="toggle-grid is-two">
+      <div class="toggle-grid" :class="displayMode === '3d' ? 'is-three' : 'is-two'">
         <button
           v-if="displayMode === '3d'"
           type="button"
@@ -84,10 +90,9 @@ function handleSliceInput(e: Event): void {
           @click="emit('toggleContours')"
         >
           <i class="status-dot" />
-          <span>叠加等高线</span>
+          <span>等高线</span>
         </button>
         <button
-          v-else
           type="button"
           class="toggle-chip"
           :class="{ 'is-on': comparePointsEnabled }"
@@ -110,14 +115,14 @@ function handleSliceInput(e: Event): void {
 
       <div v-if="sliceEnabled" class="slider-col">
         <div class="slider-meta">
-          <span>水平切面海拔</span>
+          <span>水平切面海拔{{ isSliceAbovePeak ? '（高于山峰·无交线）' : '' }}</span>
           <strong class="tabular-num is-warm-num">{{ sliceElevation }} m</strong>
         </div>
         <input
           type="range"
           class="geo-slider is-warm"
           min="0"
-          max="550"
+          :max="MOUNTAIN_SLICE_MAX"
           step="25"
           :value="sliceElevation"
           aria-label="水平切面海拔"
@@ -240,6 +245,18 @@ function handleSliceInput(e: Event): void {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
+}
+
+.toggle-grid.is-three {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.toggle-grid.is-three .toggle-chip {
+  padding: 4px 5px;
+  gap: 4px;
+  font-size: 11.5px;
 }
 
 .toggle-chip {
